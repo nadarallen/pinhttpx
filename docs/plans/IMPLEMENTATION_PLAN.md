@@ -212,6 +212,7 @@ trivial `tests/test_public_api.py::test_package_imports` from T0.2 in the same P
 - `test_error_attributes_roundtrip[<cls>]`: each keyword attribute is stored.
 - `test_request_attribute_settable`: an error built with `request=req` has `.request is req`. Built without
   it, accessing `.request` raises `RuntimeError`, which is httpx behaviour.
+- `test_error_pickle_roundtrip[<cls>]` (review addendum): pickle, `copy.copy` and `copy.deepcopy` preserve type, `str()`, keyword attributes and `.request`.
 
 **Edge cases:** `httpx.RequestError.request` raises if unset. Do not override that behaviour.
 

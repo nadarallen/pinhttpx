@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import httpx
 
 __all__ = [
@@ -19,6 +21,10 @@ __all__ = [
 
 class SSRFError(httpx.TransportError):
     """Base exception for every SSRF and transport policy decision."""
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        """Rebuild from ``args`` and ``__dict__`` without calling subclass ``__init__``."""
+        return (BaseException.__new__, (type(self), *self.args), self.__dict__.copy())
 
 
 class BlockedSchemeError(SSRFError):

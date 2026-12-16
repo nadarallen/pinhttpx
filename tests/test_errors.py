@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import copy
+import pickle
 from collections.abc import Callable
 from typing import Any
 
@@ -105,20 +107,23 @@ def test_blocked_address_error_attributes() -> None:
 
 
 @pytest.mark.parametrize(
-    ("factory", "expected"),
+    ("factory", "expected_message", "expected"),
     [
         pytest.param(
             lambda: SSRFError("policy error"),
+            "policy error",
             {},
             id="SSRFError",
         ),
         pytest.param(
             lambda: BlockedSchemeError("scheme blocked", scheme="gopher"),
+            "scheme blocked",
             {"scheme": "gopher"},
             id="BlockedSchemeError",
         ),
         pytest.param(
             lambda: BlockedPortError("port blocked", port=6379),
+            "port blocked",
             {"port": 6379},
             id="BlockedPortError",
         ),
@@ -126,41 +131,49 @@ def test_blocked_address_error_attributes() -> None:
             lambda: BlockedHostError(
                 "host blocked", host="metadata", reason="cloud metadata hostname"
             ),
+            "host blocked",
             {"host": "metadata", "reason": "cloud metadata hostname"},
             id="BlockedHostError",
         ),
         pytest.param(
             lambda: BlockedAddressError("evil.test", "10.0.0.1", "private network"),
+            "'evil.test' resolves to 10.0.0.1, which is blocked (private network)",
             {"host": "evil.test", "address": "10.0.0.1", "reason": "private network"},
             id="BlockedAddressError",
         ),
         pytest.param(
             lambda: BlockedRequestError("unsafe extension"),
+            "unsafe extension",
             {},
             id="BlockedRequestError",
         ),
         pytest.param(
             lambda: ResponseTooLargeError("too large", limit=1000, received=1500),
+            "too large",
             {"limit": 1000, "received": 1500},
             id="ResponseTooLargeError-streamed",
         ),
         pytest.param(
             lambda: ResponseTooLargeError("too large", limit=1000, received=None),
+            "too large",
             {"limit": 1000, "received": None},
             id="ResponseTooLargeError-content-length",
         ),
         pytest.param(
             lambda: UnsupportedContentEncodingError("bad encoding", encoding="br"),
+            "bad encoding",
             {"encoding": "br"},
             id="UnsupportedContentEncodingError",
         ),
         pytest.param(
             lambda: TotalTimeoutError("timed out", timeout=5.0),
+            "timed out",
             {"timeout": 5.0},
             id="TotalTimeoutError-bounded",
         ),
         pytest.param(
             lambda: TotalTimeoutError("timed out", timeout=None),
+            "timed out",
             {"timeout": None},
             id="TotalTimeoutError-none",
         ),
@@ -168,10 +181,12 @@ def test_blocked_address_error_attributes() -> None:
 )
 def test_error_attributes_roundtrip(
     factory: Callable[[], SSRFError],
+    expected_message: str,
     expected: dict[str, Any],
 ) -> None:
     """FR-12"""
     err = factory()
+    assert str(err) == expected_message
     for attr, value in expected.items():
         assert getattr(err, attr) == value
 
@@ -192,3 +207,39 @@ def test_request_attribute_settable(cls: type[SSRFError]) -> None:
 
     without_req.request = req
     assert without_req.request is req
+
+
+@pytest.mark.parametrize(
+    "cls",
+    [pytest.param(cls, id=cls.__name__) for cls in ALL_ERROR_CLASSES],
+)
+def test_error_pickle_roundtrip(cls: type[SSRFError]) -> None:
+    """FR-12"""
+    req = httpx.Request("GET", "https://example.com/resource")
+    transforms: tuple[Callable[[SSRFError], SSRFError], ...] = (
+        lambda err: pickle.loads(pickle.dumps(err)),
+        copy.copy,
+        copy.deepcopy,
+    )
+
+    for request in (req, None):
+        err = _make_error(cls, request=request)
+        expected_attrs = {k: v for k, v in vars(err).items() if k != "_request"}
+
+        for rebuild in transforms:
+            rebuilt = rebuild(err)
+            assert rebuilt is not err
+            assert type(rebuilt) is cls
+            assert str(rebuilt) == str(err)
+            assert rebuilt.args == err.args
+            rebuilt_attrs = {k: v for k, v in vars(rebuilt).items() if k != "_request"}
+            assert rebuilt_attrs == expected_attrs
+            for attr, value in expected_attrs.items():
+                assert getattr(rebuilt, attr) == value
+
+            if request is not None:
+                assert rebuilt.request.method == request.method
+                assert rebuilt.request.url == request.url
+            else:
+                with pytest.raises(RuntimeError):
+                    _ = rebuilt.request
