@@ -8,3 +8,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 - Project tooling, package skeleton, and test harness.
+- Exception hierarchy rooted in `SSRFError(httpx.TransportError)` (`_errors.py`).

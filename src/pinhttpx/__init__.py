@@ -2,8 +2,29 @@
 
 from importlib.metadata import version as _version
 
+from pinhttpx._errors import (
+    BlockedAddressError,
+    BlockedHostError,
+    BlockedPortError,
+    BlockedRequestError,
+    BlockedSchemeError,
+    ResponseTooLargeError,
+    SSRFError,
+    TotalTimeoutError,
+    UnsupportedContentEncodingError,
+)
+
 __version__: str = _version("pinhttpx")
 
 __all__: list[str] = [
+    "BlockedAddressError",
+    "BlockedHostError",
+    "BlockedPortError",
+    "BlockedRequestError",
+    "BlockedSchemeError",
+    "ResponseTooLargeError",
+    "SSRFError",
+    "TotalTimeoutError",
+    "UnsupportedContentEncodingError",
     "__version__",
 ]
