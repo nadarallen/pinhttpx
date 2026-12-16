@@ -36,7 +36,7 @@ Read these first:
 
 ## Progress checklist
 
-- [ ] **MS0 Tooling and skeleton**: [x] T0.1 [x] T0.2 [ ] T0.3
+- [x] **MS0 Tooling and skeleton**: [x] T0.1 [x] T0.2 [x] T0.3
 - [ ] **MS1 Errors**: [ ] T1.1
 - [ ] **MS2 IP classification**: [ ] T2.1 [ ] T2.2 [ ] T2.3
 - [ ] **MS3 Hosts and policy**: [ ] T3.1 [ ] T3.2
