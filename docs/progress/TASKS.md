@@ -4,8 +4,8 @@
 
 - **Goal:** build pinhttpx milestone by milestone (MS0–MS11) from `docs/plans/IMPLEMENTATION_PLAN.md`.
   Google Antigravity writes code and tests; the coordinator briefs, verifies, reviews and merges.
-- **Last verified state:** MS1 merged and pushed (`97b17b5`): ruff, format, mypy --strict and 58 tests are green.
-- **Next action:** MS2 review fix-up on branch `t3/ms2-ip-classification` (findings in `docs/progress/reviews/ms2-ip.md`), then verify, merge, push; then MS3.
+- **Last verified state:** MS2 merged and pushed (`6ed35e2`): ruff, format, mypy --strict and 282 tests are green.
+- **Next action:** MS3 (hosts and policy), then MS4 onward, one Antigravity delegation per milestone.
 - **Blockers:** none. HOLD lifted by the user on 2026-12-16; pushing `main` after each verified milestone is pre-approved. No CI until MS10.
 - **Rules:** never push the local `prototype` branch (reference only). No publishing to package indexes.
 
@@ -15,7 +15,7 @@
 |---|---|---|
 | MS0 Tooling and skeleton | done | ruff format excludes README.md and docs/** until T9.2; add `examples` to mypy files in T9.1 |
 | MS1 Errors | done | QA review `docs/progress/reviews/ms1-errors.md`; S1 pickling + N1 fixed in `2b85b7c` |
-| MS2 IP classification | in review | QA `docs/progress/reviews/ms2-ip.md`: no default-policy bypass; fix-up for S1–S3, N1–N5 sent (S1 → TypeError, S3 → add RFC 8215 /56 and /64 readings to ARCH §4.3) |
+| MS2 IP classification | done | QA `docs/progress/reviews/ms2-ip.md`: no default-policy bypass; S1–S3, N1–N5 fixed in `6ed35e2` |
 | MS3 Hosts and policy | todo | |
 | MS4 Deadline and resolution | todo | |
 | MS5 Network backend | todo | |
