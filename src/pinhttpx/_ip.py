@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_address
 from typing import TypeAlias
@@ -15,6 +16,7 @@ __all__ = [
     "embedded_ipv4",
     "ip_block_reason",
     "is_public_ip",
+    "parse_ip_literal",
     "unwrap_mapped",
 ]
 
@@ -187,3 +189,77 @@ def ip_block_reason(
 def is_public_ip(ip: str | IPAddress) -> bool:
     """Return ``True`` if ``ip`` is allowed under the default network policy."""
     return ip_block_reason(ip) is None
+
+
+# Every dot-separated numeric-looking segment is hex (possibly empty after 0x, so
+# a lone "0x" is still recognised as numeric-looking and rejected) or digits.
+_NUMERIC_PART_RE = re.compile(r"^(?:0x[0-9a-f]*|[0-9]+)$", re.IGNORECASE | re.ASCII)
+
+
+def _parse_ipv4_part(part: str) -> int:
+    if part[:2].lower() == "0x":
+        if len(part) == 2:
+            raise ValueError("Empty hexadecimal literal in IPv4 address")
+        return int(part, 16)
+    if len(part) > 1 and part.startswith("0"):
+        return int(part, 8)
+    return int(part, 10)
+
+
+def parse_ip_literal(host: str) -> IPAddress | None:
+    """Parse an IPv6 or legacy IPv4 literal; return ``None`` for non-numeric hostnames.
+
+    A lone ``0x`` is treated as numeric-looking and rejected with ``ValueError``.
+    """
+    if not host:
+        return None
+
+    if host.startswith("[") or host.endswith("]"):
+        if not (host.startswith("[") and host.endswith("]")):
+            raise ValueError(f"Malformed bracketed IP literal: {host!r}")
+        inner = host[1:-1]
+        if ":" not in inner:
+            raise ValueError(f"Bracketed IP literal must be IPv6: {host!r}")
+        return coerce_ip(inner)
+
+    if ":" in host:
+        return coerce_ip(host)
+
+    candidate = host[:-1] if host.endswith(".") else host
+    if not candidate:
+        return None
+
+    if "%" in candidate:
+        addr_part, _, _zone = candidate.partition("%")
+        addr_parts = addr_part.split(".")
+        if (
+            addr_part
+            and any(addr_parts)
+            and all(not p or _NUMERIC_PART_RE.match(p) is not None for p in addr_parts)
+        ):
+            raise ValueError(f"Zone ID is not valid on an IPv4 address: {host!r}")
+        return None
+
+    parts = candidate.split(".")
+    non_empty = [p for p in parts if p]
+    if not non_empty or not all(_NUMERIC_PART_RE.match(p) is not None for p in non_empty):
+        return None
+
+    if any(p == "" for p in parts):
+        raise ValueError(f"Empty part in numeric IP literal: {host!r}")
+    if len(parts) > 4:
+        raise ValueError(f"Too many parts in numeric IP literal: {host!r}")
+
+    values = [_parse_ipv4_part(p) for p in parts]
+    for octet in values[:-1]:
+        if octet > 0xFF:
+            raise ValueError(f"IPv4 octet out of range in {host!r}")
+
+    last_limit = (1 << (8 * (5 - len(values)))) - 1
+    if values[-1] > last_limit:
+        raise ValueError(f"IPv4 trailing part out of range in {host!r}")
+
+    ip_int = values[-1]
+    for idx, octet in enumerate(values[:-1]):
+        ip_int |= octet << (8 * (3 - idx))
+    return IPv4Address(ip_int)

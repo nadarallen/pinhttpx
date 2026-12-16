@@ -6,7 +6,7 @@ import pytest
 
 import pinhttpx._ip as ip_mod
 from pinhttpx import ip_block_reason, is_public_ip
-from pinhttpx._ip import coerce_ip, embedded_ipv4, unwrap_mapped
+from pinhttpx._ip import IPAddress, coerce_ip, embedded_ipv4, parse_ip_literal, unwrap_mapped
 
 BLOCKED_IPV4_CASES = [
     pytest.param("0.0.0.0", "unspecified", id="this-network"),
@@ -321,3 +321,85 @@ def test_block_networks_applies_to_embedded() -> None:
     )
     assert reason is not None
     assert reason.startswith("embeds 8.8.8.8: in blocked network")
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        pytest.param("2130706433", IPv4Address("127.0.0.1"), id="decimal-32bit"),
+        pytest.param("0x7f000001", IPv4Address("127.0.0.1"), id="hex-32bit"),
+        pytest.param("017700000001", IPv4Address("127.0.0.1"), id="octal-32bit"),
+        pytest.param("0x7f.1", IPv4Address("127.0.0.1"), id="hex-2part"),
+        pytest.param("127.1", IPv4Address("127.0.0.1"), id="short-2part"),
+        pytest.param("127.0.1", IPv4Address("127.0.0.1"), id="short-3part"),
+        pytest.param("0x7f.0x0.0x0.0x1", IPv4Address("127.0.0.1"), id="hex-4part"),
+        pytest.param("0177.0.0.1", IPv4Address("127.0.0.1"), id="octal-dotted"),
+        pytest.param("127.0.0.1.", IPv4Address("127.0.0.1"), id="trailing-dot"),
+        pytest.param("0251.0376.0251.0376", IPv4Address("169.254.169.254"), id="octal-imds"),
+        pytest.param("2852039166", IPv4Address("169.254.169.254"), id="decimal-imds"),
+        pytest.param("0xa9fea9fe", IPv4Address("169.254.169.254"), id="hex-imds"),
+        pytest.param("0", IPv4Address("0.0.0.0"), id="zero"),
+        pytest.param("8.8.8.8", IPv4Address("8.8.8.8"), id="dotted-public"),
+    ],
+)
+def test_parse_legacy_ipv4(raw: str, expected: IPAddress) -> None:
+    """FR-04 / T3"""
+    assert parse_ip_literal(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        pytest.param("[::1]", IPv6Address("::1"), id="bracketed-loopback"),
+        pytest.param("::1", IPv6Address("::1"), id="unbracketed-loopback"),
+        pytest.param("[fe80::1%eth0]", IPv6Address("fe80::1"), id="bracketed-zone"),
+        pytest.param("[::ffff:127.0.0.1]", IPv6Address("::ffff:127.0.0.1"), id="bracketed-mapped"),
+    ],
+)
+def test_parse_ipv6_literal(raw: str, expected: IPv6Address) -> None:
+    """FR-02 / T4"""
+    parsed = parse_ip_literal(raw)
+    assert parsed == expected
+    assert isinstance(parsed, IPv6Address)
+    assert parsed.scope_id is None
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        pytest.param("example.com", id="domain"),
+        pytest.param("localhost", id="localhost"),
+        pytest.param("1.example", id="leading-digit-label"),
+        pytest.param("0x.example", id="hex-prefix-label"),
+        pytest.param("xn--80ak6aa92e.com", id="punycode"),
+        pytest.param("", id="empty"),
+        pytest.param(".", id="root-dot"),
+    ],
+)
+def test_parse_returns_none_for_names(host: str) -> None:
+    """FR-04"""
+    assert parse_ip_literal(host) is None
+
+
+@pytest.mark.parametrize(
+    ("raw", "match"),
+    [
+        pytest.param("4294967296", "out of range", id="decimal-overflow"),
+        pytest.param("0x100000000", "out of range", id="hex-overflow"),
+        pytest.param("1.2.3.4.5", "Too many parts", id="five-parts"),
+        pytest.param("256.1.1.1", "out of range", id="first-octet-overflow"),
+        pytest.param("1.2.3.256", "out of range", id="last-octet-overflow"),
+        pytest.param("1..2.3", "Empty part", id="empty-part"),
+        pytest.param("08.1.1.1", "invalid literal", id="invalid-octal"),
+        pytest.param("0x", "Empty hexadecimal", id="bare-0x"),
+        pytest.param("1.2.65536", "out of range", id="16bit-last-part-overflow"),
+        pytest.param("127.0.0.1..", "Empty part", id="double-trailing-dot"),
+        pytest.param("[127.0.0.1]", "must be IPv6", id="bracketed-ipv4"),
+        pytest.param("[::1", "Malformed bracketed", id="unclosed-bracket"),
+        pytest.param("127.0.0.1%eth0", "Zone ID", id="ipv4-zone"),
+    ],
+)
+def test_parse_rejects_malformed_numeric(raw: str, match: str) -> None:
+    """FR-04 / T3"""
+    with pytest.raises(ValueError, match=match):
+        parse_ip_literal(raw)
