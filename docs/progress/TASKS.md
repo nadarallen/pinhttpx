@@ -4,8 +4,8 @@
 
 - **Goal:** build pinhttpx milestone by milestone (MS0–MS11) from `docs/plans/IMPLEMENTATION_PLAN.md`.
   Google Antigravity writes code and tests; the coordinator briefs, verifies, reviews and merges.
-- **Last verified state:** docs only on `main` (`4f52e7a`). No code yet.
-- **Next action:** MS0 (tooling and skeleton) delegated to Antigravity.
+- **Last verified state:** MS0 merged into local `main` (`869c771`): ruff, format, mypy --strict and 17 tests are green. Not pushed yet.
+- **Next action:** MS1 (errors) delegated to Antigravity; then a qa-reviewer pass.
 - **Blockers:** none. Pushing `main` needs the user's approval (first push and then once per milestone).
 - **Rules:** never push the local `prototype` branch (reference only). No publishing to package indexes.
 
@@ -13,8 +13,8 @@
 
 | Milestone | State | Notes |
 |---|---|---|
-| MS0 Tooling and skeleton | in progress | |
-| MS1 Errors | todo | |
+| MS0 Tooling and skeleton | done (local) | ruff format excludes README.md and docs/** until T9.2; add `examples` to mypy files in T9.1 |
+| MS1 Errors | in progress | |
 | MS2 IP classification | todo | |
 | MS3 Hosts and policy | todo | |
 | MS4 Deadline and resolution | todo | |
