@@ -1,0 +1,162 @@
+"""Pure IP address classification, metadata blocking, and literal parsing."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_address
+from typing import TypeAlias
+
+__all__ = [
+    "BLOCKED_TABLE",
+    "METADATA_NETWORKS",
+    "IPAddress",
+    "IPNetwork",
+    "coerce_ip",
+    "embedded_ipv4",
+    "ip_block_reason",
+    "is_public_ip",
+    "unwrap_mapped",
+]
+
+IPAddress: TypeAlias = IPv4Address | IPv6Address
+IPNetwork: TypeAlias = IPv4Network | IPv6Network
+
+METADATA_NETWORKS: tuple[IPNetwork, ...] = (
+    IPv4Network("169.254.0.0/16"),
+    IPv4Network("168.63.129.16/32"),
+    IPv4Network("100.100.100.200/32"),
+    IPv4Network("192.0.0.192/32"),
+    IPv6Network("fd00:ec2::/32"),
+    IPv6Network("fd20:ce::254/128"),
+    IPv6Network("fd00:c1::a9fe:a9fe/128"),
+)
+
+# Explicit table so classification is identical across Python 3.10..3.14 regardless of
+# stdlib ipaddress.is_private / is_global changes.
+BLOCKED_TABLE: tuple[tuple[IPNetwork, str], ...] = (
+    # IPv4 non-public ranges
+    (IPv4Network("0.0.0.0/8"), "unspecified / 'this network' (RFC 1122)"),
+    (IPv4Network("10.0.0.0/8"), "private network (RFC 1918)"),
+    (IPv4Network("100.64.0.0/10"), "CGNAT / shared address space (RFC 6598)"),
+    (IPv4Network("127.0.0.0/8"), "loopback"),
+    (IPv4Network("169.254.0.0/16"), "link-local"),
+    (IPv4Network("172.16.0.0/12"), "private network (RFC 1918)"),
+    (IPv4Network("192.0.0.0/24"), "IETF protocol assignments (RFC 6890)"),
+    (IPv4Network("192.0.2.0/24"), "documentation (TEST-NET-1)"),
+    (IPv4Network("192.88.99.0/24"), "6to4 relay anycast (deprecated, RFC 7526)"),
+    (IPv4Network("192.168.0.0/16"), "private network (RFC 1918)"),
+    (IPv4Network("198.18.0.0/15"), "benchmarking (RFC 2544)"),
+    (IPv4Network("198.51.100.0/24"), "documentation (TEST-NET-2)"),
+    (IPv4Network("203.0.113.0/24"), "documentation (TEST-NET-3)"),
+    (IPv4Network("224.0.0.0/4"), "multicast"),
+    (IPv4Network("240.0.0.0/4"), "reserved / limited broadcast"),
+    # IPv6 non-public ranges (specific prefixes before ::/96)
+    (IPv6Network("::1/128"), "loopback"),
+    (IPv6Network("::/128"), "unspecified"),
+    (IPv6Network("::/96"), "IPv4-compatible IPv6 (deprecated)"),
+    (IPv6Network("::ffff:0:0:0/96"), "IPv4-translated (SIIT)"),
+    (IPv6Network("64:ff9b::/96"), "NAT64 well-known prefix (RFC 6052)"),
+    (IPv6Network("64:ff9b:1::/48"), "NAT64 local-use prefix (RFC 8215)"),
+    (IPv6Network("100::/64"), "discard-only (RFC 6666)"),
+    (IPv6Network("2001::/32"), "Teredo tunneling"),
+    (IPv6Network("2001:10::/28"), "ORCHID (deprecated, RFC 4843)"),
+    (IPv6Network("2001:20::/28"), "ORCHIDv2 (RFC 7343)"),
+    (IPv6Network("2001:db8::/32"), "documentation (RFC 3849)"),
+    (IPv6Network("2002::/16"), "6to4 tunneling"),
+    (IPv6Network("3fff::/20"), "documentation (RFC 9637)"),
+    (IPv6Network("5f00::/16"), "Segment Routing IPv6 (RFC 9602)"),
+    (IPv6Network("fc00::/7"), "unique local address (ULA)"),
+    (IPv6Network("fe80::/10"), "link-local"),
+    (IPv6Network("fec0::/10"), "site-local (deprecated, RFC 3879)"),
+    (IPv6Network("ff00::/8"), "multicast"),
+)
+
+
+def _in_network(addr: IPAddress, net: IPNetwork) -> bool:
+    if isinstance(addr, IPv4Address) and isinstance(net, IPv4Network):
+        return addr in net
+    if isinstance(addr, IPv6Address) and isinstance(net, IPv6Network):
+        return addr in net
+    return False
+
+
+def unwrap_mapped(ip: IPAddress) -> IPAddress:
+    """Unwrap an IPv4-mapped IPv6 address (``::ffff:a.b.c.d``) to IPv4."""
+    if isinstance(ip, IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    return ip
+
+
+def coerce_ip(ip: str | IPAddress) -> IPAddress:
+    """Parse ``ip`` into an ``IPAddress``, stripping any IPv6 ``%zone`` ID."""
+    if isinstance(ip, IPv4Address):
+        return ip
+    if isinstance(ip, IPv6Address):
+        if ip.scope_id is not None:
+            return IPv6Address(ip.packed)
+        return ip
+    if "%" in ip:
+        addr_part, _, zone = ip.partition("%")
+        if not zone or "%" in zone:
+            raise ValueError(f"Invalid zone ID in IP address: {ip!r}")
+        parsed = ip_address(addr_part)
+        if isinstance(parsed, IPv4Address):
+            raise ValueError(f"Zone ID is not valid on an IPv4 address: {ip!r}")
+        return parsed
+    return ip_address(ip)
+
+
+def embedded_ipv4(ip: IPv6Address) -> tuple[IPv4Address, ...]:
+    """Return embedded IPv4 addresses extracted from IPv6 transition ranges."""
+    return ()
+
+
+def _classify_unwrapped(
+    addr: IPAddress,
+    allow_nets: tuple[IPNetwork, ...],
+    block_nets: tuple[IPNetwork, ...],
+) -> str | None:
+    for net in METADATA_NETWORKS:
+        if _in_network(addr, net):
+            return "cloud metadata endpoint"
+
+    for net in block_nets:
+        if _in_network(addr, net):
+            return f"in blocked network {net}"
+
+    if isinstance(addr, IPv6Address):
+        for embedded in embedded_ipv4(addr):
+            inner_reason = _classify_unwrapped(embedded, allow_nets, block_nets)
+            if inner_reason is not None:
+                return f"embeds {embedded}: {inner_reason}"
+
+    for net in allow_nets:
+        if _in_network(addr, net):
+            return None
+
+    for net, reason in BLOCKED_TABLE:
+        if _in_network(addr, net):
+            return reason
+
+    if not addr.is_global:
+        return "not globally routable"
+
+    return None
+
+
+def ip_block_reason(
+    ip: str | IPAddress,
+    *,
+    allow_networks: Iterable[IPNetwork] = (),
+    block_networks: Iterable[IPNetwork] = (),
+) -> str | None:
+    """Return a human-readable block reason for ``ip``, or ``None`` if allowed."""
+    addr = unwrap_mapped(coerce_ip(ip))
+    allow_nets = tuple(allow_networks)
+    block_nets = tuple(block_networks)
+    return _classify_unwrapped(addr, allow_nets, block_nets)
+
+
+def is_public_ip(ip: str | IPAddress) -> bool:
+    """Return ``True`` if ``ip`` is allowed under the default network policy."""
+    return ip_block_reason(ip) is None

@@ -13,6 +13,7 @@ from pinhttpx._errors import (
     TotalTimeoutError,
     UnsupportedContentEncodingError,
 )
+from pinhttpx._ip import ip_block_reason, is_public_ip
 
 __version__: str = _version("pinhttpx")
 
@@ -27,4 +28,6 @@ __all__: list[str] = [
     "TotalTimeoutError",
     "UnsupportedContentEncodingError",
     "__version__",
+    "ip_block_reason",
+    "is_public_ip",
 ]

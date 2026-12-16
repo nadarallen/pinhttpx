@@ -1,0 +1,222 @@
+from __future__ import annotations
+
+from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
+
+import pytest
+
+import pinhttpx._ip as ip_mod
+from pinhttpx import ip_block_reason, is_public_ip
+from pinhttpx._ip import coerce_ip, unwrap_mapped
+
+BLOCKED_IPV4_CASES = [
+    pytest.param("0.0.0.0", "unspecified", id="this-network"),
+    pytest.param("10.0.0.1", "private", id="rfc1918-10"),
+    pytest.param("100.64.0.1", "CGNAT", id="cgnat-start"),
+    pytest.param("100.127.255.255", "CGNAT", id="cgnat-end"),
+    pytest.param("127.0.0.1", "loopback", id="loopback-start"),
+    pytest.param("127.255.255.254", "loopback", id="loopback-end"),
+    pytest.param("169.254.1.1", "metadata", id="link-local-169-254"),
+    pytest.param("172.16.0.1", "private", id="rfc1918-172-start"),
+    pytest.param("172.31.255.255", "private", id="rfc1918-172-end"),
+    pytest.param("192.0.0.8", "protocol", id="ietf-protocol"),
+    pytest.param("192.0.2.1", "documentation", id="test-net-1"),
+    pytest.param("192.88.99.1", "6to4", id="6to4-relay"),
+    pytest.param("192.168.0.1", "private", id="rfc1918-192"),
+    pytest.param("198.18.0.1", "benchmarking", id="benchmark-start"),
+    pytest.param("198.19.255.255", "benchmarking", id="benchmark-end"),
+    pytest.param("198.51.100.1", "documentation", id="test-net-2"),
+    pytest.param("203.0.113.1", "documentation", id="test-net-3"),
+    pytest.param("224.0.0.1", "multicast", id="multicast-start"),
+    pytest.param("239.255.255.255", "multicast", id="multicast-end"),
+    pytest.param("240.0.0.1", "reserved", id="reserved-240"),
+    pytest.param("255.255.255.255", "reserved", id="limited-broadcast"),
+]
+
+BLOCKED_IPV6_CASES = [
+    pytest.param("::1", "loopback", id="loopback"),
+    pytest.param("::", "unspecified", id="unspecified"),
+    pytest.param("fe80::1", "link-local", id="link-local"),
+    pytest.param("fe80::1%eth0", "link-local", id="link-local-zone"),
+    pytest.param("fc00::1", "unique local", id="ula-fc00"),
+    pytest.param("fd12:3456::1", "unique local", id="ula-fd"),
+    pytest.param("ff02::1", "multicast", id="multicast"),
+    pytest.param("100::1", "discard", id="discard-only"),
+    pytest.param("2001:db8::1", "documentation", id="doc-2001-db8"),
+    pytest.param("2001:10::1", "ORCHID", id="orchid"),
+    pytest.param("2001:20::1", "ORCHIDv2", id="orchidv2"),
+    pytest.param("3fff::1", "documentation", id="doc-3fff"),
+    pytest.param("5f00::1", "Segment Routing", id="srv6-5f00"),
+    pytest.param("fec0::1", "site-local", id="site-local"),
+    pytest.param("64:ff9b::808:808", "NAT64", id="nat64-well-known"),
+    pytest.param("2002:808:808::", "6to4", id="6to4"),
+    pytest.param("2001:0:808:808::1", "Teredo", id="teredo"),
+]
+
+PUBLIC_CASES = [
+    pytest.param("8.8.8.8", id="google-dns-v4"),
+    pytest.param("1.1.1.1", id="cloudflare-dns-v4"),
+    pytest.param("93.184.216.34", id="example-com-v4"),
+    pytest.param("2606:4700:4700::1111", id="cloudflare-dns-v6"),
+    pytest.param("2001:4860:4860::8888", id="google-dns-v6"),
+]
+
+MAPPED_CASES = [
+    pytest.param("::ffff:127.0.0.1", True, id="mapped-loopback-dotted"),
+    pytest.param("::ffff:7f00:1", True, id="mapped-loopback-hex"),
+    pytest.param("0:0:0:0:0:ffff:127.0.0.1", True, id="mapped-loopback-expanded"),
+    pytest.param("::ffff:10.0.0.1", True, id="mapped-rfc1918"),
+    pytest.param("::ffff:8.8.8.8", False, id="mapped-public"),
+]
+
+METADATA_CASES = [
+    pytest.param("169.254.169.254", id="aws-imds"),
+    pytest.param("169.254.0.23", id="aws-time-sync-adjacent"),
+    pytest.param("169.254.169.123", id="aws-link-local-123"),
+    pytest.param("169.254.169.253", id="aws-dns"),
+    pytest.param("169.254.170.2", id="aws-ecs-creds"),
+    pytest.param("168.63.129.16", id="azure-wireserver"),
+    pytest.param("100.100.100.200", id="alibaba-imds"),
+    pytest.param("192.0.0.192", id="oracle-imds"),
+    pytest.param("fd00:ec2::254", id="aws-imds-v6"),
+    pytest.param("fd00:ec2::23", id="aws-imds-v6-23"),
+    pytest.param("fd20:ce::254", id="oracle-imds-v6"),
+    pytest.param("fd00:c1::a9fe:a9fe", id="cloud-imds-v6"),
+    pytest.param("::ffff:169.254.169.254", id="mapped-aws-imds"),
+]
+
+
+@pytest.mark.parametrize(("addr", "keyword"), BLOCKED_IPV4_CASES)
+def test_blocked_ipv4(addr: str, keyword: str) -> None:
+    """FR-01 / T1"""
+    reason = ip_block_reason(addr)
+    assert reason is not None
+    assert keyword.lower() in reason.lower()
+
+
+@pytest.mark.parametrize(("addr", "keyword"), BLOCKED_IPV6_CASES)
+def test_blocked_ipv6(addr: str, keyword: str) -> None:
+    """FR-01 / T1"""
+    reason = ip_block_reason(addr)
+    assert reason is not None
+    assert keyword.lower() in reason.lower()
+
+
+@pytest.mark.parametrize("addr", PUBLIC_CASES)
+def test_public_addresses_allowed(addr: str) -> None:
+    """FR-01"""
+    assert ip_block_reason(addr) is None
+
+
+@pytest.mark.parametrize(("addr", "should_block"), MAPPED_CASES)
+def test_ipv4_mapped_classified_by_embedded(addr: str, should_block: bool) -> None:
+    """FR-02 / T4"""
+    reason = ip_block_reason(addr)
+    if should_block:
+        assert reason is not None
+    else:
+        assert reason is None
+
+
+@pytest.mark.parametrize("addr", METADATA_CASES)
+def test_metadata_always_blocked(addr: str) -> None:
+    """FR-03 / T2"""
+    assert ip_block_reason(addr) == "cloud metadata endpoint"
+
+
+@pytest.mark.parametrize(
+    ("addr", "allow_networks"),
+    [
+        pytest.param("169.254.0.23", (IPv4Network("169.254.0.0/16"),), id="link-local-0-23"),
+        pytest.param("169.254.169.123", (IPv4Network("169.254.0.0/16"),), id="link-local-169-123"),
+        pytest.param("169.254.169.254", (IPv4Network("169.254.0.0/16"),), id="link-local-imds"),
+        pytest.param("fd00:ec2::254", (IPv6Network("fd00::/8"),), id="aws-v6-ula-allow"),
+        pytest.param("168.63.129.16", (IPv4Network("168.63.129.16/32"),), id="azure-wireserver"),
+    ],
+)
+def test_metadata_network_cannot_be_unlocked(
+    addr: str, allow_networks: tuple[IPv4Network | IPv6Network, ...]
+) -> None:
+    """FR-03 / M2 / T2"""
+    assert ip_block_reason(addr, allow_networks=allow_networks) == "cloud metadata endpoint"
+
+
+def test_allow_networks_exempts_private() -> None:
+    """FR-08"""
+    assert ip_block_reason("10.1.2.3", allow_networks=(IPv4Network("10.0.0.0/8"),)) is None
+
+
+def test_block_networks_wins_over_allow() -> None:
+    """FR-08"""
+    reason = ip_block_reason(
+        "10.1.2.3",
+        allow_networks=(IPv4Network("10.0.0.0/8"),),
+        block_networks=(IPv4Network("10.1.0.0/16"),),
+    )
+    assert reason is not None
+    assert "blocked network" in reason
+
+
+def test_block_networks_blocks_public() -> None:
+    """FR-08"""
+    reason = ip_block_reason(
+        "93.184.216.34",
+        block_networks=(IPv4Network("93.184.216.0/24"),),
+    )
+    assert reason is not None
+    assert "93.184.216.0/24" in reason
+
+
+def test_version_mismatch_never_matches() -> None:
+    """FR-01"""
+    assert ip_block_reason("10.0.0.1", allow_networks=(IPv6Network("::/0"),)) is not None
+    assert ip_block_reason("8.8.8.8", block_networks=(IPv6Network("::/0"),)) is None
+    assert ip_block_reason("fc00::1", allow_networks=(IPv4Network("0.0.0.0/0"),)) is not None
+
+
+def test_is_global_fallback_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """FR-01 / T1"""
+    monkeypatch.setattr(ip_mod, "BLOCKED_TABLE", ())
+    assert ip_block_reason("10.0.0.1") == "not globally routable"
+
+
+@pytest.mark.parametrize(
+    ("raw", "match"),
+    [
+        pytest.param("example.com", "does not appear", id="hostname"),
+        pytest.param("", "does not appear", id="empty"),
+        pytest.param("1.2.3", "does not appear", id="short-ipv4"),
+        pytest.param("127.0.0.1%eth0", "Zone ID", id="ipv4-zone-id"),
+        pytest.param("fe80::1%", "zone ID", id="empty-zone-id"),
+    ],
+)
+def test_invalid_ip_raises_value_error(raw: str, match: str) -> None:
+    """ARCHITECTURE 3.2"""
+    with pytest.raises(ValueError, match=match):
+        ip_block_reason(raw)
+
+
+def test_coerce_and_unwrap_helpers() -> None:
+    """FR-02 / T4"""
+    zoned = IPv6Address("fe80::1%eth0")
+    stripped = coerce_ip(zoned)
+    assert isinstance(stripped, IPv6Address)
+    assert stripped.scope_id is None
+    assert stripped == IPv6Address("fe80::1")
+
+    assert unwrap_mapped(IPv6Address("::ffff:127.0.0.1")) == IPv4Address("127.0.0.1")
+    assert unwrap_mapped(IPv4Address("8.8.8.8")) == IPv4Address("8.8.8.8")
+
+
+ALL_VALID_IP_CASES: list[str] = [
+    *(str(param.values[0]) for param in BLOCKED_IPV4_CASES),
+    *(str(param.values[0]) for param in BLOCKED_IPV6_CASES),
+    *(str(param.values[0]) for param in PUBLIC_CASES),
+    *(str(param.values[0]) for param in MAPPED_CASES),
+    *(str(param.values[0]) for param in METADATA_CASES),
+]
+
+
+@pytest.mark.parametrize("addr", ALL_VALID_IP_CASES)
+def test_is_public_ip_matches_reason(addr: str) -> None:
+    """ARCHITECTURE 3.2"""
+    assert is_public_ip(addr) == (ip_block_reason(addr) is None)

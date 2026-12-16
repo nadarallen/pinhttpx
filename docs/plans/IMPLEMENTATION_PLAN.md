@@ -38,7 +38,7 @@ Read these first:
 
 - [x] **MS0 Tooling and skeleton**: [x] T0.1 [x] T0.2 [x] T0.3
 - [x] **MS1 Errors**: [x] T1.1
-- [ ] **MS2 IP classification**: [ ] T2.1 [ ] T2.2 [ ] T2.3
+- [ ] **MS2 IP classification**: [x] T2.1 [ ] T2.2 [ ] T2.3
 - [ ] **MS3 Hosts and policy**: [ ] T3.1 [ ] T3.2
 - [ ] **MS4 Deadline and resolution**: [ ] T4.1 [ ] T4.2
 - [ ] **MS5 Network backend**: [ ] T5.1 [ ] T5.2 [ ] T5.3
