@@ -228,12 +228,14 @@ Metadata networks: `169.254.0.0/16`, `168.63.129.16/32`, `100.100.100.200/32`, `
 | Outer range | Embedded IPv4 reading(s) |
 |---|---|
 | `64:ff9b::/96` (NAT64 well-known) | low 32 bits |
-| `64:ff9b:1::/48` (local-use NAT64) | RFC 6052 /48 layout (bytes 6, 7, 9, 10) **and** the low 32 bits |
+| `64:ff9b:1::/48` (local-use NAT64) | RFC 6052 /48 (bytes 6, 7, 9, 10), /56 (bytes 7, 9, 10, 11), /64 (bytes 9–12) **and** /96 (low 32 bits) |
 | `2002::/16` (6to4) | bits 16–47 |
 | `2001::/32` (Teredo) | server, bits 32–63, **and** client, the low 32 bits XOR `0xffffffff` |
-| `::/96` (IPv4-compatible), `::ffff:0:0:0/96` (SIIT) | low 32 bits |
+| `::/96` (IPv4-compatible, excluding `::` and `::1`), `::ffff:0:0:0/96` (SIIT) | low 32 bits |
 
 `embedded_ipv4(ip: IPv6Address) -> tuple[IPv4Address, ...]` returns an empty tuple for any other address.
+Per RFC 4291, `::` and `::1` are excluded from `::/96` IPv4-compatible extraction so allowing `::/96`
+exempts the address itself without reinterpreting `::1` as `0.0.0.1`.
 
 ### 4.4 IP literal parsing
 

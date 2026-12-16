@@ -33,8 +33,9 @@ METADATA_NETWORKS: tuple[IPNetwork, ...] = (
     IPv6Network("fd00:c1::a9fe:a9fe/128"),
 )
 
-# Explicit table so classification is identical across Python 3.10..3.14 regardless of
-# stdlib ipaddress.is_private / is_global changes.
+# Explicit table for deterministic block reasons across Python 3.10..3.14;
+# step 7 (ipaddress.is_global) remains a fail-closed fallback for unenumerated
+# ranges whose stdlib classification can vary across patch releases.
 BLOCKED_TABLE: tuple[tuple[IPNetwork, str], ...] = (
     # IPv4 non-public ranges
     (IPv4Network("0.0.0.0/8"), "unspecified / 'this network' (RFC 1122)"),
@@ -61,6 +62,7 @@ BLOCKED_TABLE: tuple[tuple[IPNetwork, str], ...] = (
     (IPv6Network("64:ff9b:1::/48"), "NAT64 local-use prefix (RFC 8215)"),
     (IPv6Network("100::/64"), "discard-only (RFC 6666)"),
     (IPv6Network("2001::/32"), "Teredo tunneling"),
+    (IPv6Network("2001:2::/48"), "benchmarking (RFC 5180)"),
     (IPv6Network("2001:10::/28"), "ORCHID (deprecated, RFC 4843)"),
     (IPv6Network("2001:20::/28"), "ORCHIDv2 (RFC 7343)"),
     (IPv6Network("2001:db8::/32"), "documentation (RFC 3849)"),
@@ -80,6 +82,7 @@ _6TO4_NET = IPv6Network("2002::/16")
 _TEREDO_NET = IPv6Network("2001::/32")
 _COMPAT_NET = IPv6Network("::/96")
 _SIIT_NET = IPv6Network("::ffff:0:0:0/96")
+_MAPPED_V4_NET = IPv6Network("::ffff:0:0/96")
 _UNSPECIFIED_V6 = IPv6Address("::")
 _LOOPBACK_V6 = IPv6Address("::1")
 
@@ -90,6 +93,25 @@ def _in_network(addr: IPAddress, net: IPNetwork) -> bool:
     if isinstance(addr, IPv6Address) and isinstance(net, IPv6Network):
         return addr in net
     return False
+
+
+def _validate_networks(nets: Iterable[IPNetwork], name: str) -> tuple[IPNetwork, ...]:
+    if isinstance(nets, (IPv4Network, IPv6Network, str, bytes)):
+        raise TypeError(
+            f"{name} must be an iterable of IPv4Network or IPv6Network, not {type(nets).__name__}"
+        )
+    out: list[IPNetwork] = []
+    for item in nets:
+        if not isinstance(item, (IPv4Network, IPv6Network)):
+            raise TypeError(
+                f"{name} elements must be IPv4Network or IPv6Network, got {type(item).__name__}"
+            )
+        # Step 1 unwraps ::ffff:a.b.c.d to IPv4 before checking lists, so normalise
+        # ::ffff:0:0/96-contained IPv6 networks to IPv4 equivalents to preserve intent.
+        if isinstance(item, IPv6Network) and item.subnet_of(_MAPPED_V4_NET):
+            item = IPv4Network((int(item.network_address) & 0xFFFFFFFF, item.prefixlen - 96))
+        out.append(item)
+    return tuple(out)
 
 
 def unwrap_mapped(ip: IPAddress) -> IPAddress:
@@ -124,9 +146,13 @@ def embedded_ipv4(ip: IPv6Address) -> tuple[IPv4Address, ...]:
     if ip in _NAT64_WELL_KNOWN:
         return (IPv4Address(raw[12:16]),)
     if ip in _NAT64_LOCAL:
-        rfc6052 = IPv4Address(bytes((raw[6], raw[7], raw[9], raw[10])))
-        low = IPv4Address(raw[12:16])
-        return (rfc6052,) if rfc6052 == low else (rfc6052, low)
+        candidates = (
+            IPv4Address(bytes((raw[6], raw[7], raw[9], raw[10]))),  # RFC 6052 /48
+            IPv4Address(bytes((raw[7], raw[9], raw[10], raw[11]))),  # RFC 6052 /56
+            IPv4Address(raw[9:13]),  # RFC 6052 /64
+            IPv4Address(raw[12:16]),  # RFC 6052 /96
+        )
+        return tuple(dict.fromkeys(candidates))
     if ip in _6TO4_NET:
         return (IPv4Address(raw[2:6]),)
     if ip in _TEREDO_NET:
@@ -181,8 +207,8 @@ def ip_block_reason(
 ) -> str | None:
     """Return a human-readable block reason for ``ip``, or ``None`` if allowed."""
     addr = unwrap_mapped(coerce_ip(ip))
-    allow_nets = tuple(allow_networks)
-    block_nets = tuple(block_networks)
+    allow_nets = _validate_networks(allow_networks, "allow_networks")
+    block_nets = _validate_networks(block_networks, "block_networks")
     return _classify_unwrapped(addr, allow_nets, block_nets)
 
 
@@ -193,17 +219,22 @@ def is_public_ip(ip: str | IPAddress) -> bool:
 
 # Every dot-separated numeric-looking segment is hex (possibly empty after 0x, so
 # a lone "0x" is still recognised as numeric-looking and rejected) or digits.
-_NUMERIC_PART_RE = re.compile(r"^(?:0x[0-9a-f]*|[0-9]+)$", re.IGNORECASE | re.ASCII)
+_NUMERIC_PART_RE = re.compile(r"(?:0x[0-9a-f]*|[0-9]+)", re.IGNORECASE | re.ASCII)
 
 
 def _parse_ipv4_part(part: str) -> int:
     if part[:2].lower() == "0x":
         if len(part) == 2:
             raise ValueError("Empty hexadecimal literal in IPv4 address")
-        return int(part, 16)
-    if len(part) > 1 and part.startswith("0"):
-        return int(part, 8)
-    return int(part, 10)
+        base, kind = 16, "hexadecimal"
+    elif len(part) > 1 and part.startswith("0"):
+        base, kind = 8, "octal"
+    else:
+        base, kind = 10, "decimal"
+    try:
+        return int(part, base)
+    except ValueError as exc:
+        raise ValueError(f"Invalid {kind} IPv4 part: {part!r}") from exc
 
 
 def parse_ip_literal(host: str) -> IPAddress | None:
@@ -235,14 +266,14 @@ def parse_ip_literal(host: str) -> IPAddress | None:
         if (
             addr_part
             and any(addr_parts)
-            and all(not p or _NUMERIC_PART_RE.match(p) is not None for p in addr_parts)
+            and all(not p or _NUMERIC_PART_RE.fullmatch(p) is not None for p in addr_parts)
         ):
             raise ValueError(f"Zone ID is not valid on an IPv4 address: {host!r}")
         return None
 
     parts = candidate.split(".")
     non_empty = [p for p in parts if p]
-    if not non_empty or not all(_NUMERIC_PART_RE.match(p) is not None for p in non_empty):
+    if not non_empty or not all(_NUMERIC_PART_RE.fullmatch(p) is not None for p in non_empty):
         return None
 
     if any(p == "" for p in parts):

@@ -41,6 +41,7 @@ BLOCKED_IPV6_CASES = [
     pytest.param("fd12:3456::1", "unique local", id="ula-fd"),
     pytest.param("ff02::1", "multicast", id="multicast"),
     pytest.param("100::1", "discard", id="discard-only"),
+    pytest.param("2001:2::1", "benchmarking", id="benchmarking-2001-2"),
     pytest.param("2001:db8::1", "documentation", id="doc-2001-db8"),
     pytest.param("2001:10::1", "ORCHID", id="orchid"),
     pytest.param("2001:20::1", "ORCHIDv2", id="orchidv2"),
@@ -49,7 +50,7 @@ BLOCKED_IPV6_CASES = [
     pytest.param("fec0::1", "site-local", id="site-local"),
     pytest.param("64:ff9b::808:808", "NAT64", id="nat64-well-known"),
     pytest.param("2002:808:808::", "6to4", id="6to4"),
-    pytest.param("2001:0:808:808::1", "reserved", id="teredo"),
+    pytest.param("2001:0:808:808::1", "embeds 255.255.255.254: reserved", id="teredo"),
     pytest.param("2001:0:808:808::f7f7:f7f7", "Teredo", id="teredo-public-endpoints"),
 ]
 
@@ -174,6 +175,68 @@ def test_version_mismatch_never_matches() -> None:
     assert ip_block_reason("fc00::1", allow_networks=(IPv4Network("0.0.0.0/0"),)) is not None
 
 
+@pytest.mark.parametrize(
+    "bad_networks",
+    [
+        pytest.param(["8.8.8.0/24"], id="str-element"),
+        pytest.param((IPv4Address("8.8.8.8"),), id="address-element"),
+        pytest.param(IPv4Network("10.0.0.0/8"), id="bare-v4-network"),
+        pytest.param(IPv6Network("2001:db8::/32"), id="bare-v6-network"),
+        pytest.param("8.8.8.0/24", id="bare-str"),
+        pytest.param([123], id="int-element"),
+        pytest.param([None], id="none-element"),
+    ],
+)
+def test_block_networks_rejects_non_network_elements(bad_networks: object) -> None:
+    """FR-08 / S1"""
+    with pytest.raises(TypeError):
+        ip_block_reason("8.8.8.8", block_networks=bad_networks)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "bad_networks",
+    [
+        pytest.param(["10.0.0.0/8"], id="str-element"),
+        pytest.param((IPv4Address("10.0.0.1"),), id="address-element"),
+        pytest.param(IPv4Network("10.0.0.0/8"), id="bare-v4-network"),
+        pytest.param(IPv6Network("fc00::/7"), id="bare-v6-network"),
+        pytest.param("10.0.0.0/8", id="bare-str"),
+        pytest.param([None], id="none-element"),
+    ],
+)
+def test_allow_networks_rejects_non_network_elements(bad_networks: object) -> None:
+    """FR-08 / S1"""
+    with pytest.raises(TypeError):
+        ip_block_reason("10.0.0.1", allow_networks=bad_networks)  # type: ignore[arg-type]
+
+
+def test_mapped_v6_networks_apply_to_unwrapped_v4() -> None:
+    """FR-02 / FR-08 / N3"""
+    blocked_all = ip_block_reason("::ffff:8.8.8.8", block_networks=(IPv6Network("::ffff:0:0/96"),))
+    assert blocked_all is not None
+    assert "blocked network" in blocked_all
+
+    blocked_sub = ip_block_reason(
+        "::ffff:8.8.8.8", block_networks=(IPv6Network("::ffff:8.8.8.0/120"),)
+    )
+    assert blocked_sub is not None
+    assert (
+        ip_block_reason("8.8.8.8", block_networks=(IPv6Network("::ffff:8.8.8.0/120"),)) is not None
+    )
+    assert (
+        ip_block_reason("::ffff:1.1.1.1", block_networks=(IPv6Network("::ffff:8.8.8.0/120"),))
+        is None
+    )
+    assert (
+        ip_block_reason("::ffff:10.0.0.1", allow_networks=(IPv6Network("::ffff:10.0.0.0/104"),))
+        is None
+    )
+    assert (
+        ip_block_reason("::ffff:169.254.169.254", allow_networks=(IPv6Network("::ffff:0:0/96"),))
+        == "cloud metadata endpoint"
+    )
+
+
 def test_is_global_fallback_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     """FR-01 / T1"""
     monkeypatch.setattr(ip_mod, "BLOCKED_TABLE", ())
@@ -229,6 +292,12 @@ def test_is_public_ip_matches_reason(addr: str) -> None:
         pytest.param("64:ff9b::7f00:1", (IPv4Address("127.0.0.1"),), False, id="nat64"),
         pytest.param("64:ff9b:1:7f00:0:100::", (IPv4Address("127.0.0.1"),), True, id="nat64-local"),
         pytest.param(
+            "64:ff9b:1:80a:0:1:0:0", (IPv4Address("10.0.0.1"),), True, id="nat64-local-56"
+        ),
+        pytest.param(
+            "64:ff9b:1:808:a:0:100:0", (IPv4Address("10.0.0.1"),), True, id="nat64-local-64"
+        ),
+        pytest.param(
             "64:ff9b:1::a9fe:a9fe", (IPv4Address("169.254.169.254"),), True, id="nat64-local-low"
         ),
         pytest.param("2002:a9fe:a9fe::1", (IPv4Address("169.254.169.254"),), False, id="6to4"),
@@ -270,6 +339,8 @@ _TRANSITION_ALLOW = (
         pytest.param("64:ff9b::7f00:1", id="nat64-loopback"),
         pytest.param("64:ff9b::a00:1", id="nat64-rfc1918"),
         pytest.param("64:ff9b:1:7f00:0:100::", id="nat64-local-loopback"),
+        pytest.param("64:ff9b:1:80a:0:1:0:0", id="nat64-local-56-rfc1918"),
+        pytest.param("64:ff9b:1:808:a:0:100:0", id="nat64-local-64-rfc1918"),
         pytest.param("2002:a9fe:a9fe::", id="6to4-metadata"),
         pytest.param("2002:7f00:1::", id="6to4-loopback"),
         pytest.param("2001:0:808:808:0:0:80ff:fffe", id="teredo-client-loopback"),
@@ -323,6 +394,18 @@ def test_block_networks_applies_to_embedded() -> None:
     assert reason.startswith("embeds 8.8.8.8: in blocked network")
 
 
+def test_compat_excludes_unspecified_and_loopback() -> None:
+    """FR-02 / FR-16 / ARCHITECTURE 4.3 / N1"""
+    assert embedded_ipv4(IPv6Address("::")) == ()
+    assert embedded_ipv4(IPv6Address("::1")) == ()
+    assert embedded_ipv4(IPv6Address("::2")) == (IPv4Address("0.0.0.2"),)
+    assert ip_block_reason("::", allow_networks=(IPv6Network("::/96"),)) is None
+    assert ip_block_reason("::1", allow_networks=(IPv6Network("::/96"),)) is None
+    compat_reason = ip_block_reason("::2", allow_networks=(IPv6Network("::/96"),))
+    assert compat_reason is not None
+    assert compat_reason.startswith("embeds 0.0.0.2:")
+
+
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
@@ -374,10 +457,13 @@ def test_parse_ipv6_literal(raw: str, expected: IPv6Address) -> None:
         pytest.param("xn--80ak6aa92e.com", id="punycode"),
         pytest.param("", id="empty"),
         pytest.param(".", id="root-dot"),
+        pytest.param("127.0.0.1\n", id="trailing-newline"),
+        pytest.param("127\n.0.0.1", id="embedded-newline"),
+        pytest.param("0x7f\n.1", id="hex-embedded-newline"),
     ],
 )
 def test_parse_returns_none_for_names(host: str) -> None:
-    """FR-04"""
+    """FR-04 / S2 (fullmatch rejects newline-suffixed parts as non-numeric)"""
     assert parse_ip_literal(host) is None
 
 
@@ -390,12 +476,14 @@ def test_parse_returns_none_for_names(host: str) -> None:
         pytest.param("256.1.1.1", "out of range", id="first-octet-overflow"),
         pytest.param("1.2.3.256", "out of range", id="last-octet-overflow"),
         pytest.param("1..2.3", "Empty part", id="empty-part"),
-        pytest.param("08.1.1.1", "invalid literal", id="invalid-octal"),
+        pytest.param("08.1.1.1", "Invalid octal IPv4 part", id="invalid-octal"),
         pytest.param("0x", "Empty hexadecimal", id="bare-0x"),
         pytest.param("1.2.65536", "out of range", id="16bit-last-part-overflow"),
         pytest.param("127.0.0.1..", "Empty part", id="double-trailing-dot"),
         pytest.param("[127.0.0.1]", "must be IPv6", id="bracketed-ipv4"),
         pytest.param("[::1", "Malformed bracketed", id="unclosed-bracket"),
+        pytest.param("[::1]\n", "Malformed bracketed", id="bracketed-trailing-newline"),
+        pytest.param("::1\n", "does not appear", id="ipv6-trailing-newline"),
         pytest.param("127.0.0.1%eth0", "Zone ID", id="ipv4-zone"),
     ],
 )
