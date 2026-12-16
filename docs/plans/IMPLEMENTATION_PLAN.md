@@ -39,7 +39,7 @@ Read these first:
 - [x] **MS0 Tooling and skeleton**: [x] T0.1 [x] T0.2 [x] T0.3
 - [x] **MS1 Errors**: [x] T1.1
 - [x] **MS2 IP classification**: [x] T2.1 [x] T2.2 [x] T2.3
-- [ ] **MS3 Hosts and policy**: [ ] T3.1 [ ] T3.2
+- [ ] **MS3 Hosts and policy**: [x] T3.1 [ ] T3.2
 - [ ] **MS4 Deadline and resolution**: [ ] T4.1 [ ] T4.2
 - [ ] **MS5 Network backend**: [ ] T5.1 [ ] T5.2 [ ] T5.3
 - [ ] **MS6 Transport**: [ ] T6.1 [ ] T6.2 [ ] T6.3 [ ] T6.4
@@ -394,7 +394,10 @@ Use `idna.encode(label, uts46=True)` label by label. Plain ASCII labels are only
 that start with `xn--` are validated with `idna.encode` too, which rejects invalid punycode. A label that
 fails IDNA raises `ValueError` in both functions. `Policy` lets the error propagate for a bad pattern, and
 `Policy.host_denial` returns `"invalid IDNA host"` for a bad request host, which the transport raises as
-`BlockedHostError`. This fails closed. IP literals (`parse_ip_literal` is not `None`) pass through unchanged.
+`BlockedHostError`. This fails closed. Hosts are UTS #46 / NFKC mapped (including fullwidth digits and
+ideographic dots) before `parse_ip_literal` is checked, so non-ASCII compatibility forms such as
+`１２７.０.０.１` normalise to `127.0.0.1`, while ASCII IP literals (`parse_ip_literal` is not `None`) pass
+through unchanged (lower-cased, with at most one trailing dot stripped).
 
 Add the test `test_invalid_idna_host_raises`: `normalize_host("xn--a.example")`, an invalid punycode
 label, raises `ValueError`.
