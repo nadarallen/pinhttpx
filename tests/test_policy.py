@@ -80,6 +80,8 @@ def test_iterables_are_normalised() -> None:
     [
         pytest.param({"allowed_schemes": []}, "allowed_schemes", id="empty-schemes"),
         pytest.param({"allowed_schemes": "http"}, "allowed_schemes", id="str-schemes"),
+        pytest.param({"allowed_schemes": ["http:"]}, "allowed_schemes", id="scheme-with-colon"),
+        pytest.param({"allowed_schemes": ["ht tp"]}, "allowed_schemes", id="scheme-with-space"),
         pytest.param({"allowed_ports": [0]}, "allowed_ports", id="port-zero"),
         pytest.param({"allowed_ports": [65536]}, "allowed_ports", id="port-too-high"),
         pytest.param({"allowed_ports": [True]}, "allowed_ports", id="port-bool"),
@@ -94,6 +96,7 @@ def test_iterables_are_normalised() -> None:
         pytest.param({"total_timeout": float("nan")}, "total_timeout", id="total-timeout-nan"),
         pytest.param({"total_timeout": float("inf")}, "total_timeout", id="total-timeout-inf"),
         pytest.param({"total_timeout": True}, "total_timeout", id="total-timeout-bool"),
+        pytest.param({"total_timeout": 10**400}, "total_timeout", id="total-timeout-overflow"),
         pytest.param({"allow_networks": ["nope"]}, "allow_networks", id="bad-allow-cidr"),
         pytest.param({"block_networks": ["nope"]}, "block_networks", id="bad-block-cidr"),
         pytest.param({"blocked_hosts": ["*"]}, "blocked_hosts", id="bad-blocked-pattern"),
@@ -220,3 +223,54 @@ def test_fullwidth_digit_host_is_treated_as_ip(raw_host: str) -> None:
     assert Policy(allowed_hosts=["example.com"]).host_denial(raw_host) == (
         "host is not in allowed_hosts"
     )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param("http://0x7f.1/", id="hex-two-part"),
+        pytest.param("http://2130706433/", id="decimal-int"),
+        pytest.param("http://127.1/", id="two-part"),
+        pytest.param("http://[0:0::1]/", id="ipv6-uncompressed"),
+        pytest.param("http://[::ffff:127.0.0.1]/", id="ipv4-mapped"),
+    ],
+)
+def test_blocked_hosts_ip_literal_matches_all_spellings(url: str) -> None:
+    """FR-04 / FR-08 / M1"""
+    p = Policy(blocked_hosts=["127.0.0.1", "::1"])
+    host = httpx.URL(url).raw_host.decode("ascii")
+    assert p.host_denial(host) == "host is in blocked_hosts"
+
+
+@pytest.mark.parametrize(
+    ("pattern", "host"),
+    [
+        pytest.param("[::1]", "::1", id="bracketed-pattern-unbracketed-host"),
+        pytest.param("[::1]", "0:0::1", id="bracketed-pattern-uncompressed-host"),
+        pytest.param("[fe80::1%eth0]", "fe80::1", id="zoned-pattern-unzoned-host"),
+        pytest.param("fe80::1", "fe80::1%eth0", id="unzoned-pattern-zoned-host"),
+    ],
+)
+def test_blocked_hosts_bracketed_and_zoned_ipv6_matches(pattern: str, host: str) -> None:
+    """FR-04 / FR-08 / M1"""
+    assert Policy(blocked_hosts=[pattern]).host_denial(host) == "host is in blocked_hosts"
+
+
+def test_allowed_hosts_ip_literal_matches_all_spellings() -> None:
+    """FR-04 / FR-08 / M1"""
+    assert Policy(allowed_hosts=["127.0.0.1"]).host_denial("127.1") is None
+    assert Policy(allowed_hosts=["[::1]"]).host_denial("0:0::1") is None
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        pytest.param("metad%61ta.google.internal", id="percent-in-metadata-name"),
+        pytest.param("127.0.0.1%eth0", id="percent-in-ipv4"),
+        pytest.param("1.2.3.4.5", id="malformed-numeric-five-parts"),
+        pytest.param("256.1.1.1", id="malformed-numeric-overflow"),
+    ],
+)
+def test_host_denial_rejects_percent_and_malformed_numeric(host: str) -> None:
+    """FR-04 / FR-15 / M1 / m2"""
+    assert Policy().host_denial(host) == "invalid IDNA host"

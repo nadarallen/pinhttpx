@@ -396,8 +396,11 @@ fails IDNA raises `ValueError` in both functions. `Policy` lets the error propag
 `Policy.host_denial` returns `"invalid IDNA host"` for a bad request host, which the transport raises as
 `BlockedHostError`. This fails closed. Hosts are UTS #46 / NFKC mapped (including fullwidth digits and
 ideographic dots) before `parse_ip_literal` is checked, so non-ASCII compatibility forms such as
-`１２７.０.０.１` normalise to `127.0.0.1`, while ASCII IP literals (`parse_ip_literal` is not `None`) pass
-through unchanged (lower-cased, with at most one trailing dot stripped).
+`１２７.０.０.１` normalise to `127.0.0.1`, and all IP literals (`parse_ip_literal` is not `None`) are
+canonicalised to `str(unwrap_mapped(ip))` (unwrapping IPv4-mapped IPv6 addresses to IPv4 and stripping
+IPv6 brackets and zone IDs). Numeric-looking hosts that fail `parse_ip_literal` and `%` outside an IPv6
+zone ID raise `ValueError`. `normalize_pattern` rejects wildcard patterns with IP-like (all-numeric)
+suffixes.
 
 Add the test `test_invalid_idna_host_raises`: `normalize_host("xn--a.example")`, an invalid punycode
 label, raises `ValueError`.
@@ -419,7 +422,9 @@ label, raises `ValueError`.
   `example.com.evil.net`.
 - `test_metadata_hostnames_normalised`: every entry equals `normalize_host(entry)`, and
   `normalize_host("METADATA.GOOGLE.INTERNAL.")` is in the set.
-- `test_ip_literal_passthrough`: `normalize_host("127.0.0.1")` returns `"127.0.0.1"`.
+- `test_ip_literal_passthrough`: `normalize_host("127.0.0.1")` returns `"127.0.0.1"` and `normalize_host("[::1]")` returns `"::1"`.
+- `test_normalize_host_canonicalises_ip_literals[<id>]` and `test_normalize_host_rejects_malformed_ip_and_percent[<id>]`: legacy IPv4, compressed/bracketed/zoned IPv6, IPv4-mapped unwrapping, malformed numeric literals, and `%` outside IPv6 zone IDs.
+- `test_normalize_pattern_rejects_numeric_and_ip_wildcards[<id>]` and `test_normalize_pattern_ip_and_numeric_label[<id>]`: rejects IP-like wildcard suffixes and canonicalises exact IP patterns.
 
 **Done when:** the acceptance command passes.
 
@@ -439,8 +444,8 @@ allowed).
 - `test_iterables_are_normalised`: a list given for ports becomes a `frozenset`, schemes are lower-cased, and
   CIDR strings become network objects (`strict=False`, so `10.0.0.1/8` is accepted as `10.0.0.0/8`).
 - `test_invalid_values_rejected[<id>]` raises `ValueError` for: empty schemes, port `0`, port `65536`,
-  `max_response_bytes=0`, `max_redirects=-1`, `total_timeout=0`, `total_timeout=-1`, the CIDR `"nope"`, the
-  pattern `"*"`, and `max_redirects=True` (a bool).
+  `max_response_bytes=0`, `max_redirects=-1`, `total_timeout=0`, `total_timeout=-1`, `total_timeout=10**400`,
+  invalid scheme syntax (`"http:"`, `"ht tp"`), the CIDR `"nope"`, the pattern `"*"`, and `max_redirects=True` (a bool).
 - `test_host_denial_metadata[<id>]`: `metadata.google.internal`, `METADATA.GOOGLE.INTERNAL.` and
   `metadata.goog` each give `"cloud metadata hostname"`.
 - `test_blocked_hosts_match_regardless_of_idna_spelling[<id>]` (prototype regression, M1). Pass the request
@@ -458,6 +463,7 @@ allowed).
 - `test_address_denial_delegates`: `Policy(allow_networks=["10.0.0.0/8"]).address_denial("10.0.0.1") is None`.
 - `test_effective_port[<id>]`.
 - `test_fullwidth_digit_host_is_treated_as_ip[<id>]` (MS2 review S4): fullwidth-digit / ideographic-dot hosts are UTS #46 mapped before `parse_ip_literal`, treated as `127.0.0.1`, and denied.
+- `test_blocked_hosts_ip_literal_matches_all_spellings[<id>]`, `test_blocked_hosts_bracketed_and_zoned_ipv6_matches[<id>]`, `test_allowed_hosts_ip_literal_matches_all_spellings`, and `test_host_denial_rejects_percent_and_malformed_numeric[<id>]` (MS3 review M1, m2).
 
 **Done when:** the acceptance command passes.
 

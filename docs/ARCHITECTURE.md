@@ -191,17 +191,20 @@ The checks run in this order, and the first failure raises:
    `BlockedHostError`.
 
 `host_denial(host)`:
-1. `h = normalize_host(host)`: strip whitespace, lower-case, strip one trailing dot, IDNA-encode
-   (UTS #46) every non-ASCII label, and leave IP literals unchanged.
-   If normalisation raises `ValueError` (invalid IDNA), return `"invalid IDNA host"`. This fails closed.
+1. `h = normalize_host(host)`: strip whitespace, lower-case, strip one trailing dot, reject `%` outside
+   an IPv6 zone ID, IDNA-encode (UTS #46) every non-ASCII label, and canonicalise IP literals to
+   `str(unwrap_mapped(ip))` (unwrapping IPv4-mapped addresses to IPv4 and stripping IPv6 brackets and
+   zone IDs; numeric-looking hosts that fail to parse raise `ValueError`).
+   If normalisation raises `ValueError` (invalid IDNA or malformed IP literal), return `"invalid IDNA host"`.
+   This fails closed.
 2. If `h` is empty, return `"empty host"`.
 3. If `h` is in `METADATA_HOSTNAMES` (stored normalised), return `"cloud metadata hostname"`.
 4. If `h` matches `blocked_hosts`, return `"host is in blocked_hosts"`.
 5. If `allowed_hosts` is non-empty and `h` matches none of them, return `"host is not in allowed_hosts"`.
 
-Patterns go through the same normalisation at `Policy` construction. `*.example.com` matches
-`a.example.com` and `a.b.example.com`, but not `example.com` itself. Matching is exact label comparison on
-A-labels.
+Patterns go through the same normalisation at `Policy` construction; wildcard patterns reject IP-like
+(all-numeric) suffixes. `*.example.com` matches `a.example.com` and `a.b.example.com`, but not
+`example.com` itself. Matching is exact label comparison on A-labels.
 
 ### 4.2 Address-level checks (backend, every new connection)
 

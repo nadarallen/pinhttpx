@@ -7,7 +7,7 @@ from collections.abc import Iterable
 
 import idna
 
-from pinhttpx._ip import parse_ip_literal
+from pinhttpx._ip import parse_ip_literal, unwrap_mapped
 
 __all__ = [
     "METADATA_HOSTNAMES",
@@ -33,11 +33,13 @@ def _encode_idna_label(label: str, original_host: str) -> str:
 
 
 def normalize_host(host: str) -> str:
-    """Normalise a hostname to lowercase UTS #46 A-labels without a trailing dot.
+    """Normalise a hostname to A-labels or canonical IP literal without a trailing dot.
 
     Non-ASCII inputs are UTS #46 / NFKC mapped before IP-literal detection so
     compatibility digits and dots (such as fullwidth ``127.0.0.1``) normalise
-    to their canonical ASCII IP literal.
+    to their canonical ASCII IP literal. IP literals are canonicalised via
+    ``parse_ip_literal`` with IPv4-mapped IPv6 addresses unwrapped to IPv4 and
+    IPv6 brackets and zone IDs stripped.
     """
     h = host.strip()
     if not h:
@@ -46,8 +48,11 @@ def normalize_host(host: str) -> str:
     if any(ch in h for ch in _IPV6_MARKERS):
         candidate = h if h.isascii() else unicodedata.normalize("NFKC", h)
         candidate = candidate.translate(_UTS46_DOTS)
-        if parse_ip_literal(candidate) is not None:
-            return candidate.lower()
+        if _has_disallowed_control_or_space(candidate):
+            raise ValueError(f"Invalid whitespace or control character in host: {host!r}")
+        ip = parse_ip_literal(candidate)
+        if ip is not None:
+            return str(unwrap_mapped(ip))
         raise ValueError(f"Invalid IPv6 host literal: {host!r}")
 
     h = h.translate(_UTS46_DOTS)
@@ -55,6 +60,8 @@ def normalize_host(host: str) -> str:
         h = h[:-1]
     if not h:
         return ""
+    if "%" in h:
+        raise ValueError(f"Percent sign not permitted in host: {host!r}")
 
     out_labels: list[str] = []
     for label in h.split("."):
@@ -71,7 +78,11 @@ def normalize_host(host: str) -> str:
         else:
             out_labels.append(_encode_idna_label(label, host))
 
-    return ".".join(out_labels)
+    normalized = ".".join(out_labels)
+    ip = parse_ip_literal(normalized)
+    if ip is not None:
+        return str(unwrap_mapped(ip))
+    return normalized
 
 
 def normalize_pattern(pattern: str) -> str:
@@ -85,7 +96,7 @@ def normalize_pattern(pattern: str) -> str:
         if not rest or "*" in rest or any(ch in rest for ch in _IPV6_MARKERS):
             raise ValueError(f"Invalid wildcard host pattern: {pattern!r}")
         norm_rest = normalize_host(rest)
-        if not norm_rest:
+        if not norm_rest or parse_ip_literal(norm_rest) is not None:
             raise ValueError(f"Invalid wildcard host pattern: {pattern!r}")
         return f"*.{norm_rest}"
 

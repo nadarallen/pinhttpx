@@ -135,7 +135,7 @@ def test_metadata_hostnames_normalised() -> None:
 def test_ip_literal_passthrough() -> None:
     """FR-04"""
     assert normalize_host("127.0.0.1") == "127.0.0.1"
-    assert normalize_host("[::1]") == "[::1]"
+    assert normalize_host("[::1]") == "::1"
 
 
 @pytest.mark.parametrize(
@@ -143,7 +143,7 @@ def test_ip_literal_passthrough() -> None:
     [
         pytest.param(_FULLWIDTH_LOOPBACK, "127.0.0.1", id="fullwidth-ipv4"),
         pytest.param("127\u30020\u30020\u30021", "127.0.0.1", id="ideographic-dots"),
-        pytest.param(_FULLWIDTH_IPV6_LOOPBACK, "[::1]", id="fullwidth-ipv6"),
+        pytest.param(_FULLWIDTH_IPV6_LOOPBACK, "::1", id="fullwidth-ipv6"),
     ],
 )
 def test_normalize_host_maps_non_ascii_ip_literals(raw: str, expected: str) -> None:
@@ -151,3 +151,85 @@ def test_normalize_host_maps_non_ascii_ip_literals(raw: str, expected: str) -> N
     mapped = normalize_host(raw)
     assert mapped == expected
     assert parse_ip_literal(mapped) is not None
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        pytest.param("0x7f.1", "127.0.0.1", id="ipv4-hex-two-part"),
+        pytest.param("2130706433", "127.0.0.1", id="ipv4-decimal-int"),
+        pytest.param("127.1", "127.0.0.1", id="ipv4-two-part"),
+        pytest.param("0177.0.0.1", "127.0.0.1", id="ipv4-octal"),
+        pytest.param("127.0.0.1.", "127.0.0.1", id="ipv4-trailing-dot"),
+        pytest.param("\uff10\uff58\uff17\uff46.\uff11", "127.0.0.1", id="ipv4-fullwidth-hex"),
+        pytest.param("0:0::1", "::1", id="ipv6-uncompressed"),
+        pytest.param("[0:0::1]", "::1", id="ipv6-bracketed-uncompressed"),
+        pytest.param("[::ffff:127.0.0.1]", "127.0.0.1", id="ipv4-mapped-bracketed"),
+        pytest.param("::FFFF:127.0.0.1", "127.0.0.1", id="ipv4-mapped-upper"),
+        pytest.param("::ffff:7f00:1", "127.0.0.1", id="ipv4-mapped-hex"),
+        pytest.param("fe80::1%eth0", "fe80::1", id="ipv6-zone-unbracketed"),
+        pytest.param("[fe80::1%eth0]", "fe80::1", id="ipv6-zone-bracketed"),
+        pytest.param("[FE80:0:0::1%ETH0]", "fe80::1", id="ipv6-zone-upper"),
+        pytest.param("fe80::1%25eth0", "fe80::1", id="ipv6-zone-percent25"),
+    ],
+)
+def test_normalize_host_canonicalises_ip_literals(raw: str, expected: str) -> None:
+    """FR-04 / FR-15 / M1"""
+    assert normalize_host(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "match"),
+    [
+        pytest.param("1.2.3.4.5", "Too many parts", id="too-many-parts"),
+        pytest.param("256.1.1.1", "octet out of range", id="octet-overflow"),
+        pytest.param("08.1.1.1", "Invalid octal", id="invalid-octal"),
+        pytest.param("0x", "Empty hexadecimal", id="bare-0x"),
+        pytest.param("4294967296", "trailing part out of range", id="uint32-overflow"),
+        pytest.param("fe80::1%", "Invalid zone ID", id="empty-zone"),
+        pytest.param("[fe80::1%]", "Invalid zone ID", id="bracketed-empty-zone"),
+        pytest.param("fe80::1%a%b", "Invalid zone ID", id="double-zone-percent"),
+        pytest.param("fe80::1%eth 0", "Invalid whitespace", id="space-in-zone"),
+        pytest.param("[::1].", "Malformed bracketed", id="bracketed-trailing-dot"),
+        pytest.param("metad%61ta.google.internal", "Percent sign", id="percent-in-dns-name"),
+        pytest.param("127.0.0.1%eth0", "Percent sign", id="percent-in-ipv4"),
+        pytest.param("example.com%20", "Percent sign", id="percent-encoded-space"),
+    ],
+)
+def test_normalize_host_rejects_malformed_ip_and_percent(raw: str, match: str) -> None:
+    """FR-04 / FR-15 / M1 / m2"""
+    with pytest.raises(ValueError, match=match):
+        normalize_host(raw)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "match"),
+    [
+        pytest.param("*.127.0.0.1", "Invalid wildcard", id="dotted-ipv4"),
+        pytest.param("*.1", "Invalid wildcard", id="single-integer"),
+        pytest.param("*.0x7f.1", "Invalid wildcard", id="hex-ipv4"),
+        pytest.param("*.2130706433", "Invalid wildcard", id="decimal-int-ipv4"),
+        pytest.param("*.1.2.3.4.5", "Too many parts", id="malformed-numeric"),
+        pytest.param("*.[::1]", "Invalid wildcard", id="bracketed-ipv6"),
+        pytest.param("*.fe80::1", "Invalid wildcard", id="unbracketed-ipv6"),
+    ],
+)
+def test_normalize_pattern_rejects_numeric_and_ip_wildcards(pattern: str, match: str) -> None:
+    """FR-08 / M1"""
+    with pytest.raises(ValueError, match=match):
+        normalize_pattern(pattern)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "expected"),
+    [
+        pytest.param("[::1]", "::1", id="bracketed-ipv6"),
+        pytest.param("[::ffff:127.0.0.1]", "127.0.0.1", id="mapped-ipv4"),
+        pytest.param("0x7f.1", "127.0.0.1", id="legacy-ipv4"),
+        pytest.param("[fe80::1%eth0]", "fe80::1", id="zoned-ipv6"),
+        pytest.param("*.1.example", "*.1.example", id="numeric-subdomain-label"),
+    ],
+)
+def test_normalize_pattern_ip_and_numeric_label(pattern: str, expected: str) -> None:
+    """FR-08 / M1"""
+    assert normalize_pattern(pattern) == expected

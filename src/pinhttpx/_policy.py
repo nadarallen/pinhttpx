@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from ipaddress import IPv4Network, IPv6Network, ip_network
@@ -11,6 +12,9 @@ from pinhttpx._hosts import METADATA_HOSTNAMES, host_matches, normalize_host, no
 from pinhttpx._ip import IPAddress, IPNetwork, ip_block_reason
 
 __all__ = ["Policy"]
+
+
+_SCHEME_RE = re.compile(r"[a-z][a-z0-9+.-]*", re.ASCII)
 
 
 def _normalize_schemes(schemes: Iterable[str]) -> frozenset[str]:
@@ -23,6 +27,8 @@ def _normalize_schemes(schemes: Iterable[str]) -> frozenset[str]:
         cleaned = item.strip().lower()
         if not cleaned:
             raise ValueError("allowed_schemes entries must not be empty")
+        if _SCHEME_RE.fullmatch(cleaned) is None:
+            raise ValueError(f"allowed_schemes entry is not a valid scheme: {item!r}")
         result.add(cleaned)
     if not result:
         raise ValueError("allowed_schemes must not be empty")
@@ -77,7 +83,11 @@ def _normalize_networks(networks: Iterable[str | IPNetwork], field: str) -> tupl
 
 @dataclass(frozen=True, slots=True, init=False)
 class Policy:
-    """Immutable, construction-validated SSRF security policy."""
+    """Immutable, construction-validated SSRF security policy.
+
+    Host and network tuple fields preserve caller order and duplicates, so
+    equality depends on entry order.
+    """
 
     allowed_schemes: frozenset[str]
     allowed_ports: frozenset[int] | None
@@ -138,7 +148,12 @@ class Policy:
                     "total_timeout must be a positive number or None, "
                     f"got {type(total_timeout).__name__}"
                 )
-            timeout_val = float(total_timeout)
+            try:
+                timeout_val = float(total_timeout)
+            except OverflowError as exc:
+                raise ValueError(
+                    f"total_timeout is too large to represent as float: {total_timeout!r}"
+                ) from exc
             if not math.isfinite(timeout_val) or timeout_val <= 0:
                 raise ValueError(f"total_timeout must be finite and > 0, got {total_timeout!r}")
 
