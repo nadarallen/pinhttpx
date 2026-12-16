@@ -72,6 +72,16 @@ BLOCKED_TABLE: tuple[tuple[IPNetwork, str], ...] = (
 )
 
 
+_NAT64_WELL_KNOWN = IPv6Network("64:ff9b::/96")
+_NAT64_LOCAL = IPv6Network("64:ff9b:1::/48")
+_6TO4_NET = IPv6Network("2002::/16")
+_TEREDO_NET = IPv6Network("2001::/32")
+_COMPAT_NET = IPv6Network("::/96")
+_SIIT_NET = IPv6Network("::ffff:0:0:0/96")
+_UNSPECIFIED_V6 = IPv6Address("::")
+_LOOPBACK_V6 = IPv6Address("::1")
+
+
 def _in_network(addr: IPAddress, net: IPNetwork) -> bool:
     if isinstance(addr, IPv4Address) and isinstance(net, IPv4Network):
         return addr in net
@@ -108,6 +118,23 @@ def coerce_ip(ip: str | IPAddress) -> IPAddress:
 
 def embedded_ipv4(ip: IPv6Address) -> tuple[IPv4Address, ...]:
     """Return embedded IPv4 addresses extracted from IPv6 transition ranges."""
+    raw = ip.packed
+    if ip in _NAT64_WELL_KNOWN:
+        return (IPv4Address(raw[12:16]),)
+    if ip in _NAT64_LOCAL:
+        rfc6052 = IPv4Address(bytes((raw[6], raw[7], raw[9], raw[10])))
+        low = IPv4Address(raw[12:16])
+        return (rfc6052,) if rfc6052 == low else (rfc6052, low)
+    if ip in _6TO4_NET:
+        return (IPv4Address(raw[2:6]),)
+    if ip in _TEREDO_NET:
+        server = IPv4Address(raw[4:8])
+        client = IPv4Address(bytes(b ^ 0xFF for b in raw[12:16]))
+        return (server,) if server == client else (server, client)
+    if ip in _SIIT_NET:
+        return (IPv4Address(raw[12:16]),)
+    if ip in _COMPAT_NET and ip not in (_UNSPECIFIED_V6, _LOOPBACK_V6):
+        return (IPv4Address(raw[12:16]),)
     return ()
 
 

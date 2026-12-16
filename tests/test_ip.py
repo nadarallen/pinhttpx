@@ -6,7 +6,7 @@ import pytest
 
 import pinhttpx._ip as ip_mod
 from pinhttpx import ip_block_reason, is_public_ip
-from pinhttpx._ip import coerce_ip, unwrap_mapped
+from pinhttpx._ip import coerce_ip, embedded_ipv4, unwrap_mapped
 
 BLOCKED_IPV4_CASES = [
     pytest.param("0.0.0.0", "unspecified", id="this-network"),
@@ -49,7 +49,8 @@ BLOCKED_IPV6_CASES = [
     pytest.param("fec0::1", "site-local", id="site-local"),
     pytest.param("64:ff9b::808:808", "NAT64", id="nat64-well-known"),
     pytest.param("2002:808:808::", "6to4", id="6to4"),
-    pytest.param("2001:0:808:808::1", "Teredo", id="teredo"),
+    pytest.param("2001:0:808:808::1", "reserved", id="teredo"),
+    pytest.param("2001:0:808:808::f7f7:f7f7", "Teredo", id="teredo-public-endpoints"),
 ]
 
 PUBLIC_CASES = [
@@ -220,3 +221,103 @@ ALL_VALID_IP_CASES: list[str] = [
 def test_is_public_ip_matches_reason(addr: str) -> None:
     """ARCHITECTURE 3.2"""
     assert is_public_ip(addr) == (ip_block_reason(addr) is None)
+
+
+@pytest.mark.parametrize(
+    ("addr", "expected", "subset"),
+    [
+        pytest.param("64:ff9b::7f00:1", (IPv4Address("127.0.0.1"),), False, id="nat64"),
+        pytest.param("64:ff9b:1:7f00:0:100::", (IPv4Address("127.0.0.1"),), True, id="nat64-local"),
+        pytest.param(
+            "64:ff9b:1::a9fe:a9fe", (IPv4Address("169.254.169.254"),), True, id="nat64-local-low"
+        ),
+        pytest.param("2002:a9fe:a9fe::1", (IPv4Address("169.254.169.254"),), False, id="6to4"),
+        pytest.param(
+            "2001:0:808:808:0:0:80ff:fffe",
+            (IPv4Address("8.8.8.8"), IPv4Address("127.0.0.1")),
+            False,
+            id="teredo",
+        ),
+        pytest.param("::7f00:1", (IPv4Address("127.0.0.1"),), False, id="compat"),
+        pytest.param("::ffff:0:7f00:1", (IPv4Address("127.0.0.1"),), False, id="siit"),
+        pytest.param("2606:4700::1", (), False, id="plain"),
+    ],
+)
+def test_embedded_ipv4_extraction(
+    addr: str, expected: tuple[IPv4Address, ...], subset: bool
+) -> None:
+    """FR-16 / T5"""
+    extracted = embedded_ipv4(IPv6Address(addr))
+    if subset:
+        for item in expected:
+            assert item in extracted
+    else:
+        assert extracted == expected
+
+
+_TRANSITION_ALLOW = (
+    IPv6Network("64:ff9b::/96"),
+    IPv6Network("64:ff9b:1::/48"),
+    IPv6Network("2002::/16"),
+    IPv6Network("2001::/32"),
+)
+
+
+@pytest.mark.parametrize(
+    "addr",
+    [
+        pytest.param("64:ff9b::a9fe:a9fe", id="nat64-metadata"),
+        pytest.param("64:ff9b::7f00:1", id="nat64-loopback"),
+        pytest.param("64:ff9b::a00:1", id="nat64-rfc1918"),
+        pytest.param("64:ff9b:1:7f00:0:100::", id="nat64-local-loopback"),
+        pytest.param("2002:a9fe:a9fe::", id="6to4-metadata"),
+        pytest.param("2002:7f00:1::", id="6to4-loopback"),
+        pytest.param("2001:0:808:808:0:0:80ff:fffe", id="teredo-client-loopback"),
+        pytest.param("2001:0:7f00:1::", id="teredo-server-loopback"),
+    ],
+)
+def test_embedded_ipv4_is_classified_even_when_prefix_allowed(addr: str) -> None:
+    """FR-16 / M2 / T5"""
+    reason = ip_block_reason(addr, allow_networks=_TRANSITION_ALLOW)
+    assert reason is not None
+    assert reason.startswith("embeds ")
+
+
+def test_allowed_nat64_prefix_still_allows_public_embedded() -> None:
+    """FR-16 / M2"""
+    reason = ip_block_reason("64:ff9b::808:808", allow_networks=(IPv6Network("64:ff9b::/96"),))
+    assert reason is None
+
+
+def test_embedded_private_allowed_only_if_inner_allowed() -> None:
+    """FR-16"""
+    reason = ip_block_reason("64:ff9b::a00:1", allow_networks=(IPv6Network("64:ff9b::/96"),))
+    assert reason is not None
+    assert (
+        ip_block_reason(
+            "64:ff9b::a00:1",
+            allow_networks=(IPv6Network("64:ff9b::/96"), IPv4Network("10.0.0.0/8")),
+        )
+        is None
+    )
+
+
+def test_embedded_metadata_never_unlockable() -> None:
+    """FR-03 / FR-16 / T2 / T5"""
+    reason = ip_block_reason(
+        "64:ff9b::a9fe:a9fe",
+        allow_networks=(IPv6Network("64:ff9b::/96"), IPv4Network("169.254.0.0/16")),
+    )
+    assert reason is not None
+    assert "cloud metadata endpoint" in reason
+
+
+def test_block_networks_applies_to_embedded() -> None:
+    """FR-08 / FR-16"""
+    reason = ip_block_reason(
+        "64:ff9b::808:808",
+        allow_networks=(IPv6Network("64:ff9b::/96"),),
+        block_networks=(IPv4Network("8.8.8.0/24"),),
+    )
+    assert reason is not None
+    assert reason.startswith("embeds 8.8.8.8: in blocked network")
