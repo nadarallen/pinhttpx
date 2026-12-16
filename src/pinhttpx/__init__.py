@@ -14,6 +14,7 @@ from pinhttpx._errors import (
     UnsupportedContentEncodingError,
 )
 from pinhttpx._ip import ip_block_reason, is_public_ip
+from pinhttpx._policy import Policy
 
 __version__: str = _version("pinhttpx")
 
@@ -23,6 +24,7 @@ __all__: list[str] = [
     "BlockedPortError",
     "BlockedRequestError",
     "BlockedSchemeError",
+    "Policy",
     "ResponseTooLargeError",
     "SSRFError",
     "TotalTimeoutError",

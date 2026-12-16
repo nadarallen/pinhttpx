@@ -39,7 +39,7 @@ Read these first:
 - [x] **MS0 Tooling and skeleton**: [x] T0.1 [x] T0.2 [x] T0.3
 - [x] **MS1 Errors**: [x] T1.1
 - [x] **MS2 IP classification**: [x] T2.1 [x] T2.2 [x] T2.3
-- [ ] **MS3 Hosts and policy**: [x] T3.1 [ ] T3.2
+- [x] **MS3 Hosts and policy**: [x] T3.1 [x] T3.2
 - [ ] **MS4 Deadline and resolution**: [ ] T4.1 [ ] T4.2
 - [ ] **MS5 Network backend**: [ ] T5.1 [ ] T5.2 [ ] T5.3
 - [ ] **MS6 Transport**: [ ] T6.1 [ ] T6.2 [ ] T6.3 [ ] T6.4
@@ -457,6 +457,7 @@ allowed).
 - `test_empty_host_denied`: `""` gives `"empty host"`.
 - `test_address_denial_delegates`: `Policy(allow_networks=["10.0.0.0/8"]).address_denial("10.0.0.1") is None`.
 - `test_effective_port[<id>]`.
+- `test_fullwidth_digit_host_is_treated_as_ip[<id>]` (MS2 review S4): fullwidth-digit / ideographic-dot hosts are UTS #46 mapped before `parse_ip_literal`, treated as `127.0.0.1`, and denied.
 
 **Done when:** the acceptance command passes.
 
