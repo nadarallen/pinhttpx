@@ -15,16 +15,19 @@ from pinhttpx._errors import (
 )
 from pinhttpx._ip import ip_block_reason, is_public_ip
 from pinhttpx._policy import Policy
+from pinhttpx._resolve import AsyncResolver, Resolver
 
 __version__: str = _version("pinhttpx")
 
 __all__: list[str] = [
+    "AsyncResolver",
     "BlockedAddressError",
     "BlockedHostError",
     "BlockedPortError",
     "BlockedRequestError",
     "BlockedSchemeError",
     "Policy",
+    "Resolver",
     "ResponseTooLargeError",
     "SSRFError",
     "TotalTimeoutError",

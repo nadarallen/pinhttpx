@@ -40,7 +40,7 @@ Read these first:
 - [x] **MS1 Errors**: [x] T1.1
 - [x] **MS2 IP classification**: [x] T2.1 [x] T2.2 [x] T2.3
 - [x] **MS3 Hosts and policy**: [x] T3.1 [x] T3.2
-- [ ] **MS4 Deadline and resolution**: [x] T4.1 [ ] T4.2
+- [x] **MS4 Deadline and resolution**: [x] T4.1 [x] T4.2
 - [ ] **MS5 Network backend**: [ ] T5.1 [ ] T5.2 [ ] T5.3
 - [ ] **MS6 Transport**: [ ] T6.1 [ ] T6.2 [ ] T6.3 [ ] T6.4
 - [ ] **MS7 Clients**: [ ] T7.1
