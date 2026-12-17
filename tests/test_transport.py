@@ -16,13 +16,24 @@ from pinhttpx import (
     BlockedRequestError,
     BlockedSchemeError,
     Policy,
+    ResponseTooLargeError,
     SafeTransport,
     TotalTimeoutError,
+    UnsupportedContentEncodingError,
 )
 from pinhttpx._deadline import Deadline, use_deadline
 from tests._fakes import ScriptedBackend, fake_resolver
+from tests._servers import ServerInfo
 
 _OK_RESPONSE = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+
+
+def _loopback_policy(port: int, **overrides: Any) -> Policy:
+    return Policy(
+        allow_networks=["127.0.0.0/8"],
+        allowed_ports={port},
+        **overrides,
+    )
 
 
 @dataclass
@@ -256,3 +267,143 @@ def test_errors_carry_request(
     assert isinstance(exc_info.value, httpx.RequestError)
     assert exc_info.value.request is req
     assert inner.dials == []
+
+
+def test_content_length_over_cap_rejected(http_srv: ServerInfo) -> None:
+    """FR-16 / T12"""
+    policy = _loopback_policy(http_srv.port, max_response_bytes=1000)
+    with (
+        httpx.Client(transport=SafeTransport(policy)) as client,
+        pytest.raises(ResponseTooLargeError) as exc_info,
+    ):
+        client.get(http_srv.url("/big?n=100000"))
+    assert exc_info.value.limit == 1000
+    assert exc_info.value.received is None
+    assert exc_info.value.request.url.path == "/big"
+
+
+def test_streamed_over_cap_rejected(http_srv: ServerInfo) -> None:
+    """FR-16 / T12"""
+    policy = _loopback_policy(http_srv.port, max_response_bytes=1000)
+    with (
+        httpx.Client(transport=SafeTransport(policy)) as client,
+        pytest.raises(ResponseTooLargeError) as exc_info,
+    ):
+        client.get(http_srv.url("/stream?n=100000"))
+    assert exc_info.value.limit == 1000
+    assert exc_info.value.received is not None
+    assert exc_info.value.received > 1000
+    assert exc_info.value.request.url.path == "/stream"
+
+
+def test_exactly_at_cap_allowed(http_srv: ServerInfo) -> None:
+    """FR-16"""
+    policy = _loopback_policy(http_srv.port, max_response_bytes=1000)
+    with httpx.Client(transport=SafeTransport(policy)) as client:
+        resp = client.get(http_srv.url("/big?n=1000"))
+    assert resp.status_code == 200
+    assert len(resp.content) == 1000
+
+
+def test_no_cap_when_none(http_srv: ServerInfo) -> None:
+    """FR-16"""
+    policy = _loopback_policy(http_srv.port, max_response_bytes=None)
+    with httpx.Client(transport=SafeTransport(policy)) as client:
+        resp = client.get(http_srv.url("/big?n=5000"))
+    assert resp.status_code == 200
+    assert len(resp.content) == 5000
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        pytest.param("HEAD", "/ok", id="HEAD"),
+        pytest.param("GET", "/status?code=204&cl=999999999", id="204"),
+        pytest.param("GET", "/status?code=304&cl=999999999", id="304"),
+    ],
+)
+def test_no_body_responses_ignore_content_length(
+    http_srv: ServerInfo,
+    method: str,
+    path: str,
+) -> None:
+    """m1 / FR-16"""
+    policy = _loopback_policy(http_srv.port, max_response_bytes=1000)
+    with httpx.Client(transport=SafeTransport(policy)) as client:
+        resp = client.request(method, http_srv.url(path))
+    assert resp.status_code in {200, 204, 304}
+
+
+@pytest.mark.parametrize(
+    "encoding",
+    [
+        pytest.param("gzip", id="gzip"),
+        pytest.param("GZIP", id="GZIP"),
+        pytest.param(" gzip ", id="gzip-padded"),
+        pytest.param("x-gzip", id="x-gzip"),
+        pytest.param("deflate", id="deflate"),
+        pytest.param("br", id="br"),
+        pytest.param("zstd", id="zstd"),
+        pytest.param("identity, gzip", id="identity-then-gzip"),
+        pytest.param("gzip;q=1", id="gzip-params"),
+    ],
+)
+def test_compressed_rejected(http_srv: ServerInfo, encoding: str) -> None:
+    """FR-18 / T14"""
+    policy = _loopback_policy(http_srv.port)
+    with (
+        httpx.Client(transport=SafeTransport(policy)) as client,
+        pytest.raises(UnsupportedContentEncodingError) as exc_info,
+    ):
+        client.get(http_srv.url("/encoding"), params={"value": encoding})
+    assert exc_info.value.encoding
+    assert exc_info.value.request.url.path == "/encoding"
+
+
+@pytest.mark.parametrize(
+    "encoding",
+    [
+        pytest.param("identity", id="identity"),
+        pytest.param("", id="empty"),
+    ],
+)
+def test_identity_encoding_allowed(http_srv: ServerInfo, encoding: str) -> None:
+    """FR-18"""
+    policy = _loopback_policy(http_srv.port)
+    with httpx.Client(transport=SafeTransport(policy)) as client:
+        resp = client.get(http_srv.url("/encoding"), params={"value": encoding})
+    assert resp.status_code == 200
+    assert resp.content == b"ok"
+
+
+def test_compression_allowed_when_disabled(http_srv: ServerInfo) -> None:
+    """FR-18"""
+    policy = _loopback_policy(http_srv.port, reject_content_encoding=False)
+    with httpx.Client(transport=SafeTransport(policy)) as client:
+        resp = client.get(http_srv.url("/gzip"), headers={"Accept-Encoding": "gzip"})
+    assert resp.status_code == 200
+    assert resp.content == b"ok"
+
+
+def test_pool_reusable_after_abort(http_srv: ServerInfo) -> None:
+    """FR-16 / LESSONS"""
+    policy = _loopback_policy(http_srv.port, max_response_bytes=1000)
+    transport = SafeTransport(policy, limits=httpx.Limits(max_connections=1))
+    with httpx.Client(transport=transport) as client:
+        for path in ("/big?n=100000", "/stream?n=100000", "/big?n=5000"):
+            with pytest.raises(ResponseTooLargeError):
+                client.get(http_srv.url(path))
+        resp = client.get(http_srv.url("/ok"))
+    assert resp.status_code == 200
+    assert resp.content == b"ok"
+
+
+def test_streaming_iter_raw_hits_cap(http_srv: ServerInfo) -> None:
+    """FR-16 / T12"""
+    policy = _loopback_policy(http_srv.port, max_response_bytes=1000)
+    with (
+        httpx.Client(transport=SafeTransport(policy)) as client,
+        client.stream("GET", http_srv.url("/stream?n=100000")) as resp,
+        pytest.raises(ResponseTooLargeError),
+    ):
+        list(resp.iter_raw())

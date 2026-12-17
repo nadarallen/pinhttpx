@@ -16,7 +16,9 @@ from pinhttpx._errors import (
     BlockedPortError,
     BlockedRequestError,
     BlockedSchemeError,
+    ResponseTooLargeError,
     SSRFError,
+    UnsupportedContentEncodingError,
 )
 from pinhttpx._policy import Policy
 from pinhttpx._resolve import Resolver
@@ -128,15 +130,95 @@ def _build_core_request(
     )
 
 
+def _has_no_body(request: httpx.Request, status: int) -> bool:
+    return request.method.upper() == "HEAD" or 100 <= status < 200 or status in (204, 304)
+
+
+def _response_header_error(
+    request: httpx.Request,
+    resp: httpcore.Response,
+    policy: Policy,
+) -> SSRFError | None:
+    if _has_no_body(request, resp.status):
+        return None
+
+    if policy.max_response_bytes is not None:
+        cl_values = [val for name, val in resp.headers if name.lower() == b"content-length"]
+        if len(cl_values) == 1:
+            raw = cl_values[0].decode("latin-1").strip()
+            if raw.isascii() and raw.isdigit():
+                length = int(raw)
+                if length > policy.max_response_bytes:
+                    return ResponseTooLargeError(
+                        f"Content-Length {length} exceeds "
+                        f"max_response_bytes={policy.max_response_bytes}",
+                        limit=policy.max_response_bytes,
+                        received=None,
+                        request=request,
+                    )
+
+    if policy.reject_content_encoding:
+        for name, val in resp.headers:
+            if name.lower() == b"content-encoding":
+                for token in val.decode("latin-1").split(","):
+                    encoding = token.strip().lower()
+                    if encoding and encoding != "identity":
+                        return UnsupportedContentEncodingError(
+                            f"Unsupported Content-Encoding {encoding!r}",
+                            encoding=encoding,
+                            request=request,
+                        )
+
+    return None
+
+
 class _SyncBody(httpx.SyncByteStream):
-    def __init__(self, resp: httpcore.Response) -> None:
+    def __init__(
+        self,
+        resp: httpcore.Response,
+        *,
+        request: httpx.Request,
+        policy: Policy,
+        deadline: Deadline,
+    ) -> None:
         self._resp = resp
+        self._request = request
+        self._policy = policy
+        self._deadline = deadline
+        self._closed = False
 
     def __iter__(self) -> Iterator[bytes]:
-        yield from self._resp.iter_stream()
+        received = 0
+        limit = self._policy.max_response_bytes
+        stream = self._resp.iter_stream()
+        try:
+            while True:
+                self._deadline.check()
+                with use_deadline(self._deadline):
+                    try:
+                        chunk = next(stream)
+                    except StopIteration:
+                        break
+                received += len(chunk)
+                if limit is not None and received > limit:
+                    raise ResponseTooLargeError(
+                        f"Response body exceeded max_response_bytes={limit}",
+                        limit=limit,
+                        received=received,
+                        request=self._request,
+                    )
+                self._deadline.check()
+                yield chunk
+        except BaseException as exc:
+            self.close()
+            if isinstance(exc, SSRFError):
+                _attach_request(exc, self._request)
+            raise
 
     def close(self) -> None:
-        self._resp.close()
+        if not self._closed:
+            self._closed = True
+            self._resp.close()
 
 
 class SafeTransport(httpx.BaseTransport):
@@ -192,10 +274,20 @@ class SafeTransport(httpx.BaseTransport):
             _attach_request(exc, request)
             raise
 
+        header_err = _response_header_error(request, resp, self.policy)
+        if header_err is not None:
+            resp.close()
+            raise header_err
+
         return httpx.Response(
             status_code=resp.status,
             headers=resp.headers,
-            stream=_SyncBody(resp),
+            stream=_SyncBody(
+                resp,
+                request=request,
+                policy=self.policy,
+                deadline=deadline,
+            ),
             extensions=resp.extensions,
         )
 
