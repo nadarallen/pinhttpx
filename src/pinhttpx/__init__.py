@@ -2,6 +2,7 @@
 
 from importlib.metadata import version as _version
 
+from pinhttpx._backend import SafeAsyncNetworkBackend, SafeNetworkBackend
 from pinhttpx._errors import (
     BlockedAddressError,
     BlockedHostError,
@@ -30,6 +31,8 @@ __all__: list[str] = [
     "Resolver",
     "ResponseTooLargeError",
     "SSRFError",
+    "SafeAsyncNetworkBackend",
+    "SafeNetworkBackend",
     "TotalTimeoutError",
     "UnsupportedContentEncodingError",
     "__version__",

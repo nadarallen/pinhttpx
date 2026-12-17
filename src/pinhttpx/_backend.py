@@ -9,23 +9,83 @@ from typing import Any
 import httpcore
 
 from pinhttpx._deadline import Deadline, current_deadline
-from pinhttpx._errors import BlockedAddressError
-from pinhttpx._ip import IPAddress, coerce_ip, unwrap_mapped
+from pinhttpx._errors import BlockedAddressError, BlockedHostError, BlockedRequestError
+from pinhttpx._hosts import normalize_host
+from pinhttpx._ip import IPAddress, coerce_ip, parse_ip_literal, unwrap_mapped
 from pinhttpx._policy import Policy
+from pinhttpx._resolve import (
+    AsyncResolver,
+    Resolver,
+    resolve_bounded,
+    resolve_bounded_async,
+    system_async_resolver,
+    system_resolver,
+)
 
 __all__ = [
     "AsyncDeadlineStream",
     "DeadlineStream",
+    "SafeAsyncNetworkBackend",
+    "SafeNetworkBackend",
     "validate_addresses",
 ]
 
 
+def _clamp_for_deadline(deadline: Deadline | None, timeout: float | None) -> float | None:
+    if deadline is None:
+        return timeout
+    deadline.check()
+    return deadline.clamp(timeout)
+
+
 def _deadline_timeout(timeout: float | None) -> tuple[Deadline | None, float | None]:
     deadline = current_deadline()
-    if deadline is not None:
-        deadline.check()
-        return deadline, deadline.clamp(timeout)
-    return None, timeout
+    return deadline, _clamp_for_deadline(deadline, timeout)
+
+
+def _prepare_host(host: str) -> tuple[str, IPAddress | None]:
+    """Normalise ``host`` (including UTS #46 mapping) before IP-literal detection."""
+    try:
+        normalized = normalize_host(host)
+    except ValueError as exc:
+        raise BlockedHostError(
+            f"Host {host!r} is blocked (malformed numeric host: {exc})",
+            host=host,
+            reason="malformed numeric host",
+        ) from exc
+    if not normalized:
+        raise BlockedHostError(
+            f"Host {host!r} is blocked (empty host)",
+            host=host,
+            reason="empty host",
+        )
+    return normalized, parse_ip_literal(normalized)
+
+
+def validate_addresses(
+    host: str,
+    addresses: Iterable[str | IPAddress],
+    policy: Policy,
+) -> list[str]:
+    """Classify every address against ``policy`` and return deduplicated dial targets."""
+    seen: dict[str, None] = {}
+    for raw in addresses:
+        try:
+            coerced = coerce_ip(raw)
+        except ValueError as exc:
+            raise BlockedAddressError(host, str(raw), "unparseable address") from exc
+
+        unwrapped = unwrap_mapped(coerced)
+        reason = policy.address_denial(unwrapped)
+        if reason is not None:
+            raise BlockedAddressError(host, str(unwrapped), reason)
+
+        seen.setdefault(str(unwrapped), None)
+
+    if not seen:
+        raise httpcore.ConnectError(f"no addresses returned for {host}")
+
+    return list(seen)
 
 
 class DeadlineStream(httpcore.NetworkStream):
@@ -98,27 +158,132 @@ class AsyncDeadlineStream(httpcore.AsyncNetworkStream):
         return self._inner.get_extra_info(info)
 
 
-def validate_addresses(
-    host: str,
-    addresses: Iterable[str | IPAddress],
-    policy: Policy,
-) -> list[str]:
-    """Classify every address against ``policy`` and return deduplicated dial targets."""
-    seen: dict[str, None] = {}
-    for raw in addresses:
-        try:
-            coerced = coerce_ip(raw)
-        except ValueError as exc:
-            raise BlockedAddressError(host, str(raw), "unparseable address") from exc
+class SafeNetworkBackend(httpcore.NetworkBackend):
+    """Rebinding-safe sync ``httpcore.NetworkBackend`` that dials validated IP literals."""
 
-        unwrapped = unwrap_mapped(coerced)
-        reason = policy.address_denial(unwrapped)
-        if reason is not None:
-            raise BlockedAddressError(host, str(unwrapped), reason)
+    def __init__(
+        self,
+        policy: Policy,
+        resolver: Resolver | None = None,
+        inner: httpcore.NetworkBackend | None = None,
+    ) -> None:
+        self._policy = policy
+        self._resolver: Resolver = resolver if resolver is not None else system_resolver
+        self._inner: httpcore.NetworkBackend = (
+            inner if inner is not None else httpcore.SyncBackend()
+        )
 
-        seen.setdefault(str(unwrapped), None)
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
+    ) -> httpcore.NetworkStream:
+        deadline, resolve_timeout = _deadline_timeout(timeout)
+        normalized, literal = _prepare_host(host)
+        candidates: Iterable[str | IPAddress]
+        if literal is not None:
+            candidates = (literal,)
+        else:
+            candidates = resolve_bounded(self._resolver, normalized, port, resolve_timeout)
 
-    if not seen:
-        raise httpcore.ConnectError(f"no addresses returned for {host}")
+        targets = validate_addresses(host, candidates, self._policy)
+        last_error: httpcore.ConnectError | httpcore.ConnectTimeout = httpcore.ConnectError(
+            f"no addresses returned for {host}"
+        )
+        for ip in targets:
+            attempt_timeout = _clamp_for_deadline(deadline, timeout)
+            try:
+                stream = self._inner.connect_tcp(
+                    ip,
+                    port,
+                    timeout=attempt_timeout,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                last_error = exc
+                continue
+            return DeadlineStream(stream)
+        raise last_error
 
-    return list(seen)
+    def connect_unix_socket(
+        self,
+        path: str,
+        timeout: float | None = None,
+        socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
+    ) -> httpcore.NetworkStream:
+        raise BlockedRequestError("unix sockets are not permitted")
+
+    def sleep(self, seconds: float) -> None:
+        self._inner.sleep(seconds)
+
+
+class SafeAsyncNetworkBackend(httpcore.AsyncNetworkBackend):
+    """Rebinding-safe async ``httpcore.AsyncNetworkBackend`` that dials validated IP literals."""
+
+    def __init__(
+        self,
+        policy: Policy,
+        resolver: AsyncResolver | None = None,
+        inner: httpcore.AsyncNetworkBackend | None = None,
+    ) -> None:
+        self._policy = policy
+        self._resolver: AsyncResolver = resolver if resolver is not None else system_async_resolver
+        self._inner: httpcore.AsyncNetworkBackend = (
+            inner if inner is not None else httpcore.AnyIOBackend()
+        )
+
+    async def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
+    ) -> httpcore.AsyncNetworkStream:
+        deadline, resolve_timeout = _deadline_timeout(timeout)
+        normalized, literal = _prepare_host(host)
+        candidates: Iterable[str | IPAddress]
+        if literal is not None:
+            candidates = (literal,)
+        else:
+            candidates = await resolve_bounded_async(
+                self._resolver,
+                normalized,
+                port,
+                resolve_timeout,
+            )
+
+        targets = validate_addresses(host, candidates, self._policy)
+        last_error: httpcore.ConnectError | httpcore.ConnectTimeout = httpcore.ConnectError(
+            f"no addresses returned for {host}"
+        )
+        for ip in targets:
+            attempt_timeout = _clamp_for_deadline(deadline, timeout)
+            try:
+                stream = await self._inner.connect_tcp(
+                    ip,
+                    port,
+                    timeout=attempt_timeout,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                last_error = exc
+                continue
+            return AsyncDeadlineStream(stream)
+        raise last_error
+
+    async def connect_unix_socket(
+        self,
+        path: str,
+        timeout: float | None = None,
+        socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
+    ) -> httpcore.AsyncNetworkStream:
+        raise BlockedRequestError("unix sockets are not permitted")
+
+    async def sleep(self, seconds: float) -> None:
+        await self._inner.sleep(seconds)
