@@ -4,8 +4,8 @@
 
 - **Goal:** build pinhttpx milestone by milestone (MS0–MS11) from `docs/plans/IMPLEMENTATION_PLAN.md`.
   Google Antigravity writes code and tests; the coordinator briefs, verifies, reviews and merges.
-- **Last verified state:** MS4 merged and pushed (`f3ecb09` + docs): ruff, format, mypy --strict and 445 tests are green.
-- **Next action:** MS5 (network backend), then MS6 onward, one Antigravity delegation per milestone.
+- **Last verified state:** MS5 merged and pushed (`9b679e2` + review/docs): ruff, format, mypy --strict and 520 tests are green.
+- **Next action:** MS6 (transport), with the MS5 review fix-up (m1-m3, n1) folded in as its first commit; then MS7 onward.
 - **Blockers:** none. Stop if the Antigravity five-hour limit is under 10%. Pushing `main` after each verified milestone is pre-approved. No CI until MS10. Antigravity cannot read the ponytail SKILL.md from its sandbox (read denied), so briefs inline its rules.
 - **Rules:** never push the local `prototype` branch (reference only). No publishing to package indexes.
 
@@ -18,7 +18,7 @@
 | MS2 IP classification | done | QA `docs/progress/reviews/ms2-ip.md`: no default-policy bypass; S1–S3, N1–N5 fixed in `6ed35e2` |
 | MS3 Hosts and policy | done | QA `docs/progress/reviews/ms3-hosts-policy.md`; M1, m1, m2, n1, n2 fixed in `6f745bf` (n3 kept per ARCH §4.1) |
 | MS4 Deadline and resolution | done | `resolve_bounded` worker threads run on after a timeout (8-worker pool); accepted, note in MS9 docs |
-| MS5 Network backend | todo | |
+| MS5 Network backend | done | QA `docs/progress/reviews/ms5-backend.md`: no bypass; m1 (start_tls leaks the raw socket after expiry), m2/m3 test gaps, n1 reason text are fixed as the first commit of MS6 |
 | MS6 Transport | todo | |
 | MS7 Clients | todo | |
 | MS8 End-to-end security suites | todo | coverage gate 90% from here |
