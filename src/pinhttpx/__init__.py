@@ -17,6 +17,7 @@ from pinhttpx._errors import (
 from pinhttpx._ip import ip_block_reason, is_public_ip
 from pinhttpx._policy import Policy
 from pinhttpx._resolve import AsyncResolver, Resolver
+from pinhttpx._transport import SafeTransport
 
 __version__: str = _version("pinhttpx")
 
@@ -33,6 +34,7 @@ __all__: list[str] = [
     "SSRFError",
     "SafeAsyncNetworkBackend",
     "SafeNetworkBackend",
+    "SafeTransport",
     "TotalTimeoutError",
     "UnsupportedContentEncodingError",
     "__version__",
