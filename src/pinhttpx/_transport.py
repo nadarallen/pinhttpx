@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import ssl
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import AsyncIterable, AsyncIterator, Iterable, Iterator, Mapping
 from typing import Any, NoReturn
 
 import anyio
 import httpcore
 import httpx
 
-from pinhttpx._backend import SafeNetworkBackend
+from pinhttpx._backend import SafeAsyncNetworkBackend, SafeNetworkBackend
 from pinhttpx._deadline import Deadline, resolve_deadline, use_deadline
 from pinhttpx._errors import (
     BlockedHostError,
@@ -23,9 +23,9 @@ from pinhttpx._errors import (
     UnsupportedContentEncodingError,
 )
 from pinhttpx._policy import Policy
-from pinhttpx._resolve import Resolver
+from pinhttpx._resolve import AsyncResolver, Resolver
 
-__all__ = ["SafeTransport"]
+__all__ = ["SafeAsyncTransport", "SafeTransport"]
 
 _UNSAFE_EXTENSION_KEYS = ("sni_hostname", "target")
 _TIMEOUT_KEYS = ("connect", "read", "write", "pool")
@@ -165,7 +165,7 @@ def _clamp_extensions(extensions: Mapping[str, Any], deadline: Deadline) -> dict
 
 def _build_core_request(
     request: httpx.Request,
-    content: bytes | Iterable[bytes] | None,
+    content: bytes | Iterable[bytes] | AsyncIterable[bytes] | None,
     extensions: dict[str, Any],
 ) -> httpcore.Request:
     return httpcore.Request(
@@ -180,6 +180,37 @@ def _build_core_request(
         content=content,
         extensions=extensions,
     )
+
+
+def _prepare_hop(
+    policy: Policy,
+    request: httpx.Request,
+    content: bytes | Iterable[bytes] | AsyncIterable[bytes] | None,
+) -> tuple[Deadline, httpcore.Request]:
+    deadline = resolve_deadline(policy, request.extensions)
+    _check_request(policy, request)
+    try:
+        deadline.check()
+    except SSRFError as exc:
+        _attach_request(exc, request)
+        raise
+
+    core_req = _build_core_request(
+        request,
+        content,
+        _clamp_extensions(request.extensions, deadline),
+    )
+    return deadline, core_req
+
+
+def _check_body_size(received: int, limit: int | None, request: httpx.Request) -> None:
+    if limit is not None and received > limit:
+        raise ResponseTooLargeError(
+            f"Response body exceeded max_response_bytes={limit}",
+            limit=limit,
+            received=received,
+            request=request,
+        )
 
 
 def _has_no_body(request: httpx.Request, status: int) -> bool:
@@ -252,13 +283,7 @@ class _SyncBody(httpx.SyncByteStream):
                     except StopIteration:
                         break
                 received += len(chunk)
-                if limit is not None and received > limit:
-                    raise ResponseTooLargeError(
-                        f"Response body exceeded max_response_bytes={limit}",
-                        limit=limit,
-                        received=received,
-                        request=self._request,
-                    )
+                _check_body_size(received, limit, self._request)
                 self._deadline.check()
                 yield chunk
         except BaseException as exc:
@@ -274,6 +299,59 @@ class _SyncBody(httpx.SyncByteStream):
         if not self._closed:
             self._closed = True
             self._resp.close()
+
+
+class _AsyncBody(httpx.AsyncByteStream):
+    def __init__(
+        self,
+        resp: httpcore.Response,
+        *,
+        request: httpx.Request,
+        policy: Policy,
+        deadline: Deadline,
+    ) -> None:
+        self._resp = resp
+        self._request = request
+        self._policy = policy
+        self._deadline = deadline
+        self._closed = False
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        received = 0
+        limit = self._policy.max_response_bytes
+        stream = self._resp.aiter_stream()
+        scope: anyio.CancelScope | None = None
+        try:
+            while True:
+                self._deadline.check()
+                with (
+                    use_deadline(self._deadline),
+                    anyio.fail_after(self._deadline.remaining()) as scope,
+                ):
+                    try:
+                        chunk = await anext(stream)
+                    except StopAsyncIteration:
+                        break
+                scope = None
+                received += len(chunk)
+                _check_body_size(received, limit, self._request)
+                self._deadline.check()
+                yield chunk
+        except BaseException as exc:
+            with anyio.CancelScope(shield=True):
+                await self.aclose()
+            _reraise_mapped(
+                exc,
+                request=self._request,
+                policy=self._policy,
+                deadline=self._deadline,
+                deadline_scope=scope,
+            )
+
+    async def aclose(self) -> None:
+        if not self._closed:
+            self._closed = True
+            await self._resp.aclose()
 
 
 class SafeTransport(httpx.BaseTransport):
@@ -306,22 +384,10 @@ class SafeTransport(httpx.BaseTransport):
         )
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
-        deadline = resolve_deadline(self.policy, request.extensions)
-        _check_request(self.policy, request)
-        try:
-            deadline.check()
-        except SSRFError as exc:
-            _attach_request(exc, request)
-            raise
-
         if not isinstance(request.stream, Iterable):
             raise TypeError("Sync request stream must be iterable")
 
-        core_req = _build_core_request(
-            request,
-            request.stream,
-            _clamp_extensions(request.extensions, deadline),
-        )
+        deadline, core_req = _prepare_hop(self.policy, request, request.stream)
         try:
             with use_deadline(deadline):
                 resp = self._pool.handle_request(core_req)
@@ -352,3 +418,72 @@ class SafeTransport(httpx.BaseTransport):
 
     def close(self) -> None:
         self._pool.close()
+
+
+class SafeAsyncTransport(httpx.AsyncBaseTransport):
+    """Async ``httpx.AsyncBaseTransport`` enforcing SSRF policy and wall-clock deadlines."""
+
+    def __init__(
+        self,
+        policy: Policy | None = None,
+        *,
+        verify: ssl.SSLContext | bool = True,
+        limits: httpx.Limits | None = None,
+        resolver: AsyncResolver | None = None,
+        network_backend: httpcore.AsyncNetworkBackend | None = None,
+    ) -> None:
+        self.policy: Policy = policy if policy is not None else Policy()
+        effective_limits = _resolve_limits(limits)
+        self._pool = httpcore.AsyncConnectionPool(
+            ssl_context=_resolve_ssl_context(verify),
+            max_connections=effective_limits.max_connections,
+            max_keepalive_connections=effective_limits.max_keepalive_connections,
+            keepalive_expiry=effective_limits.keepalive_expiry,
+            http1=True,
+            http2=False,
+            retries=0,
+            network_backend=SafeAsyncNetworkBackend(
+                self.policy,
+                resolver=resolver,
+                inner=network_backend,
+            ),
+        )
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if not isinstance(request.stream, AsyncIterable):
+            raise TypeError("Async request stream must be async-iterable")
+
+        deadline, core_req = _prepare_hop(self.policy, request, request.stream)
+        scope: anyio.CancelScope | None = None
+        try:
+            with use_deadline(deadline), anyio.fail_after(deadline.remaining()) as scope:
+                resp = await self._pool.handle_async_request(core_req)
+        except BaseException as exc:
+            _reraise_mapped(
+                exc,
+                request=request,
+                policy=self.policy,
+                deadline=deadline,
+                deadline_scope=scope,
+            )
+
+        header_err = _response_header_error(request, resp, self.policy)
+        if header_err is not None:
+            with anyio.CancelScope(shield=True):
+                await resp.aclose()
+            raise header_err
+
+        return httpx.Response(
+            status_code=resp.status,
+            headers=resp.headers,
+            stream=_AsyncBody(
+                resp,
+                request=request,
+                policy=self.policy,
+                deadline=deadline,
+            ),
+            extensions=resp.extensions,
+        )
+
+    async def aclose(self) -> None:
+        await self._pool.aclose()

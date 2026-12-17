@@ -17,7 +17,7 @@ from pinhttpx._errors import (
 from pinhttpx._ip import ip_block_reason, is_public_ip
 from pinhttpx._policy import Policy
 from pinhttpx._resolve import AsyncResolver, Resolver
-from pinhttpx._transport import SafeTransport
+from pinhttpx._transport import SafeAsyncTransport, SafeTransport
 
 __version__: str = _version("pinhttpx")
 
@@ -33,6 +33,7 @@ __all__: list[str] = [
     "ResponseTooLargeError",
     "SSRFError",
     "SafeAsyncNetworkBackend",
+    "SafeAsyncTransport",
     "SafeNetworkBackend",
     "SafeTransport",
     "TotalTimeoutError",
