@@ -4,9 +4,9 @@
 
 - **Goal:** build pinhttpx milestone by milestone (MS0–MS11) from `docs/plans/IMPLEMENTATION_PLAN.md`.
   Google Antigravity writes code and tests; the coordinator briefs, verifies, reviews and merges.
-- **Last verified state:** MS2 merged and pushed (`6ed35e2`): ruff, format, mypy --strict and 282 tests are green.
-- **Next action:** MS3 fix-up on branch `t3/ms3-hosts-policy` (local, unmerged, rebased on `main`; 360 tests green): M1, m1, m2 and the proposed tests from `docs/progress/reviews/ms3-hosts-policy.md`. Coordinator decision for M1: canonicalise IP literals in `normalize_host` (unwrap IPv4-mapped; a literal that fails to parse is denied) and amend ARCHITECTURE §4.1. Then verify, merge, push, remove the branch; then MS4.
-- **Blockers:** HOLD: Antigravity five-hour limit at 5%, resets 2026-12-16 13:14 UTC (18:44 IST). Weekly pool 42% (shared by 5 projects). Check `agy usage` before delegating. Pushing `main` after each verified milestone is pre-approved. No CI until MS10.
+- **Last verified state:** MS3 merged and pushed after fix-up (`6f745bf` + docs): ruff, format, mypy --strict and 417 tests are green.
+- **Next action:** MS4 (deadline and resolution), then MS5 onward, one Antigravity delegation per milestone.
+- **Blockers:** none. Stop if the Antigravity five-hour limit is under 10%. Pushing `main` after each verified milestone is pre-approved. No CI until MS10. Antigravity cannot read the ponytail SKILL.md from its sandbox (read denied), so briefs inline its rules.
 - **Rules:** never push the local `prototype` branch (reference only). No publishing to package indexes.
 
 ## Task board
@@ -16,7 +16,7 @@
 | MS0 Tooling and skeleton | done | ruff format excludes README.md and docs/** until T9.2; add `examples` to mypy files in T9.1 |
 | MS1 Errors | done | QA review `docs/progress/reviews/ms1-errors.md`; S1 pickling + N1 fixed in `2b85b7c` |
 | MS2 IP classification | done | QA `docs/progress/reviews/ms2-ip.md`: no default-policy bypass; S1–S3, N1–N5 fixed in `6ed35e2` |
-| MS3 Hosts and policy | fix-up pending | on `t3/ms3-hosts-policy`; QA `docs/progress/reviews/ms3-hosts-policy.md`: approve with fixes |
+| MS3 Hosts and policy | done | QA `docs/progress/reviews/ms3-hosts-policy.md`; M1, m1, m2, n1, n2 fixed in `6f745bf` (n3 kept per ARCH §4.1) |
 | MS4 Deadline and resolution | todo | |
 | MS5 Network backend | todo | |
 | MS6 Transport | todo | |
