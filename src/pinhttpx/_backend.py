@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ssl
+import unicodedata
 from collections.abc import Iterable
 from typing import Any
 
+import anyio
 import httpcore
 
 from pinhttpx._deadline import Deadline, current_deadline
@@ -43,15 +45,24 @@ def _deadline_timeout(timeout: float | None) -> tuple[Deadline | None, float | N
     return deadline, _clamp_for_deadline(deadline, timeout)
 
 
+def _looks_numeric_host(host: str) -> bool:
+    candidate = unicodedata.normalize("NFKC", host.strip()).replace("\u3002", ".")
+    try:
+        return parse_ip_literal(candidate) is not None
+    except ValueError:
+        return True
+
+
 def _prepare_host(host: str) -> tuple[str, IPAddress | None]:
     """Normalise ``host`` (including UTS #46 mapping) before IP-literal detection."""
     try:
         normalized = normalize_host(host)
     except ValueError as exc:
+        reason = "malformed numeric host" if _looks_numeric_host(host) else "invalid host"
         raise BlockedHostError(
-            f"Host {host!r} is blocked (malformed numeric host: {exc})",
+            f"Host {host!r} is blocked ({reason}: {exc})",
             host=host,
-            reason="malformed numeric host",
+            reason=reason,
         ) from exc
     if not normalized:
         raise BlockedHostError(
@@ -111,12 +122,16 @@ class DeadlineStream(httpcore.NetworkStream):
         server_hostname: str | None = None,
         timeout: float | None = None,
     ) -> httpcore.NetworkStream:
-        _, clamped = _deadline_timeout(timeout)
-        tls_stream = self._inner.start_tls(
-            ssl_context,
-            server_hostname=server_hostname,
-            timeout=clamped,
-        )
+        try:
+            _, clamped = _deadline_timeout(timeout)
+            tls_stream = self._inner.start_tls(
+                ssl_context,
+                server_hostname=server_hostname,
+                timeout=clamped,
+            )
+        except BaseException:
+            self._inner.close()
+            raise
         return DeadlineStream(tls_stream)
 
     def get_extra_info(self, info: str) -> Any:
@@ -146,12 +161,17 @@ class AsyncDeadlineStream(httpcore.AsyncNetworkStream):
         server_hostname: str | None = None,
         timeout: float | None = None,
     ) -> httpcore.AsyncNetworkStream:
-        _, clamped = _deadline_timeout(timeout)
-        tls_stream = await self._inner.start_tls(
-            ssl_context,
-            server_hostname=server_hostname,
-            timeout=clamped,
-        )
+        try:
+            _, clamped = _deadline_timeout(timeout)
+            tls_stream = await self._inner.start_tls(
+                ssl_context,
+                server_hostname=server_hostname,
+                timeout=clamped,
+            )
+        except BaseException:
+            with anyio.CancelScope(shield=True):
+                await self._inner.aclose()
+            raise
         return AsyncDeadlineStream(tls_stream)
 
     def get_extra_info(self, info: str) -> Any:

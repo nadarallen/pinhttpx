@@ -597,8 +597,11 @@ class AsyncDeadlineStream(httpcore.AsyncNetworkStream): ...   # async twins
 
 **Behaviour of `connect_tcp(host, port, timeout, local_address, socket_options)`:**
 1. `d = current_deadline()`. If `d` is set, call `d.check()`.
-2. `literal = parse_ip_literal(host)`. A `ValueError` becomes `BlockedHostError(reason="malformed numeric host")`.
-3. If there is no literal, `answers = resolve_bounded(self._resolver, normalize_host(host), port,
+2. Normalise first via `normalize_host(host)` (so UTS #46 / NFKC compatibility forms such as fullwidth
+   digits are mapped before IP detection), then `literal = parse_ip_literal(normalized)`. A `ValueError`
+   becomes `BlockedHostError` with reason `"malformed numeric host"` for numeric-looking inputs and
+   `"invalid host"` for non-numeric failures (empty normalised host gives `"empty host"`).
+3. If there is no literal, `answers = resolve_bounded(self._resolver, normalized, port,
    d.clamp(timeout) if d else timeout)`.
 4. `targets = validate_addresses(host, literal or answers, policy)`.
 5. For each target: call `d.check()`, then try

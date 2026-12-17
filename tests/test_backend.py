@@ -208,6 +208,86 @@ def test_read_after_expiry_raises_total_timeout(fake_clock: _FakeClock) -> None:
     assert inner.read_timeouts == []
 
 
+def test_write_after_expiry_raises_total_timeout(fake_clock: _FakeClock) -> None:
+    """FR-17 / M3"""
+    inner = _RecordingStream()
+    stream = DeadlineStream(inner)
+    deadline = Deadline.start(2.0)
+    fake_clock.advance(2.0)
+    with use_deadline(deadline), pytest.raises(TotalTimeoutError) as exc_info:
+        stream.write(b"late", timeout=5.0)
+    assert exc_info.value.timeout == 2.0
+    assert inner.write_timeouts == []
+
+
+def test_start_tls_after_expiry_closes_inner_stream(mode: str, fake_clock: _FakeClock) -> None:
+    """FR-17 / M3"""
+    ctx = ssl.create_default_context()
+    deadline = Deadline.start(2.0)
+    fake_clock.advance(2.0)
+
+    if mode == "sync":
+        inner = _RecordingStream()
+        stream = DeadlineStream(inner)
+        with use_deadline(deadline), pytest.raises(TotalTimeoutError) as exc_info:
+            stream.start_tls(ctx, server_hostname="example.test", timeout=5.0)
+        assert exc_info.value.timeout == 2.0
+        assert inner.tls_calls == []
+        assert inner.closed is True
+    else:
+        async_inner = _AsyncRecordingStream()
+        async_stream = AsyncDeadlineStream(async_inner)
+
+        async def _run() -> None:
+            with use_deadline(deadline), pytest.raises(TotalTimeoutError) as exc_info:
+                await async_stream.start_tls(ctx, server_hostname="example.test", timeout=5.0)
+            assert exc_info.value.timeout == 2.0
+
+        anyio.run(_run, backend=mode)
+        assert async_inner.tls_calls == []
+        assert async_inner.closed is True
+
+
+def test_start_tls_error_passes_through(mode: str) -> None:
+    """FR-17"""
+    ctx = ssl.create_default_context()
+
+    class _FailingTLSStream(_RecordingStream):
+        def start_tls(
+            self,
+            ssl_context: ssl.SSLContext,
+            server_hostname: str | None = None,
+            timeout: float | None = None,
+        ) -> httpcore.NetworkStream:
+            raise httpcore.ConnectError("tls boom")
+
+    class _AsyncFailingTLSStream(_AsyncRecordingStream):
+        async def start_tls(
+            self,
+            ssl_context: ssl.SSLContext,
+            server_hostname: str | None = None,
+            timeout: float | None = None,
+        ) -> httpcore.AsyncNetworkStream:
+            raise httpcore.ConnectError("tls boom")
+
+    if mode == "sync":
+        inner = _FailingTLSStream()
+        with pytest.raises(httpcore.ConnectError, match="tls boom"):
+            DeadlineStream(inner).start_tls(ctx, server_hostname="example.test")
+        assert inner.closed is True
+    else:
+        async_inner = _AsyncFailingTLSStream()
+
+        async def _run() -> None:
+            with pytest.raises(httpcore.ConnectError, match="tls boom"):
+                await AsyncDeadlineStream(async_inner).start_tls(
+                    ctx, server_hostname="example.test"
+                )
+
+        anyio.run(_run, backend=mode)
+        assert async_inner.closed is True
+
+
 def test_write_clamps_timeout(fake_clock: _FakeClock) -> None:
     """FR-17 / M3"""
     inner = _RecordingStream()
@@ -497,7 +577,10 @@ def test_split_answer_blocked(mode: str) -> None:
             "malformed numeric host",
             id="fullwidth-overflow",
         ),
-        pytest.param("xn--a.example", "malformed numeric host", id="invalid-idna"),
+        pytest.param("1..2.3", "malformed numeric host", id="empty-numeric-part"),
+        pytest.param("[::1", "malformed numeric host", id="unclosed-ipv6-bracket"),
+        pytest.param("xn--a.example", "invalid host", id="invalid-idna"),
+        pytest.param("foo%bar.example", "invalid host", id="percent-in-hostname"),
         pytest.param("", "empty host", id="empty"),
     ],
 )
@@ -676,6 +759,60 @@ def test_connect_timeout_clamped_to_deadline(mode: str, fake_clock: _FakeClock) 
             lambda: async_backend.connect_tcp("never.test", 80),
         )
     assert sum((resolver_sync if mode == "sync" else resolver_async).calls.values()) == 0
+
+
+def test_resolution_timeout_clamped_to_deadline(
+    mode: str,
+    fake_clock: _FakeClock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FR-17 / M3"""
+    import pinhttpx._backend as backend_mod
+
+    recorded: list[tuple[str, int, float | None]] = []
+
+    def _rec_resolve(
+        _resolver: Any,
+        host: str,
+        port: int,
+        timeout: float | None,
+    ) -> list[str]:
+        recorded.append((host, port, timeout))
+        return ["93.184.216.34"]
+
+    async def _rec_resolve_async(
+        _resolver: Any,
+        host: str,
+        port: int,
+        timeout: float | None,
+    ) -> list[str]:
+        recorded.append((host, port, timeout))
+        return ["93.184.216.34"]
+
+    monkeypatch.setattr(backend_mod, "resolve_bounded", _rec_resolve)
+    monkeypatch.setattr(backend_mod, "resolve_bounded_async", _rec_resolve_async)
+
+    deadline = Deadline.start(5.0)
+    fake_clock.advance(3.5)
+
+    with use_deadline(deadline):
+        if mode == "sync":
+            backend = SafeNetworkBackend(
+                Policy(),
+                inner=ScriptedBackend({("93.184.216.34", 80): _OK_RESPONSE}),
+            )
+            backend.connect_tcp("name.test", 80, timeout=10.0)
+        else:
+            async_backend = SafeAsyncNetworkBackend(
+                Policy(),
+                inner=AsyncScriptedBackend({("93.184.216.34", 80): _OK_RESPONSE}),
+            )
+            anyio.run(
+                lambda: async_backend.connect_tcp("name.test", 80, timeout=10.0),
+                backend=mode,
+            )
+
+    assert recorded == [("name.test", 80, 1.5)]
 
 
 def test_sleep_delegates(mode: str) -> None:
