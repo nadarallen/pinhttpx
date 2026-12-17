@@ -42,7 +42,7 @@ Read these first:
 - [x] **MS3 Hosts and policy**: [x] T3.1 [x] T3.2
 - [x] **MS4 Deadline and resolution**: [x] T4.1 [x] T4.2
 - [x] **MS5 Network backend**: [x] T5.1 [x] T5.2 [x] T5.3
-- [ ] **MS6 Transport**: [x] T6.1 [x] T6.2 [ ] T6.3 [ ] T6.4
+- [ ] **MS6 Transport**: [x] T6.1 [x] T6.2 [x] T6.3 [ ] T6.4
 - [ ] **MS7 Clients**: [ ] T7.1
 - [ ] **MS8 End-to-end security suites**: [ ] T8.1 [ ] T8.2 [ ] T8.3 [ ] T8.4 [ ] T8.5
 - [ ] **MS9 Docs and examples**: [ ] T9.1 [ ] T9.2

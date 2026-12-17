@@ -55,12 +55,19 @@ def fake_clock(monkeypatch: pytest.MonkeyPatch) -> _FakeClock:
 
 
 class _SpyPool:
-    def __init__(self, response: httpcore.Response | None = None) -> None:
+    def __init__(
+        self,
+        response: httpcore.Response | None = None,
+        error: BaseException | None = None,
+    ) -> None:
         self.requests: list[httpcore.Request] = []
         self._response = response or httpcore.Response(200, content=b"ok")
+        self._error = error
 
     def handle_request(self, request: httpcore.Request) -> httpcore.Response:
         self.requests.append(request)
+        if self._error is not None:
+            raise self._error
         return self._response
 
     def close(self) -> None:
@@ -407,3 +414,106 @@ def test_streaming_iter_raw_hits_cap(http_srv: ServerInfo) -> None:
         pytest.raises(ResponseTooLargeError),
     ):
         list(resp.iter_raw())
+
+
+@pytest.mark.parametrize(
+    ("core_exc", "expected_httpx_exc"),
+    [
+        pytest.param(httpcore.ConnectTimeout("ct"), httpx.ConnectTimeout, id="ConnectTimeout"),
+        pytest.param(httpcore.ReadTimeout("rt"), httpx.ReadTimeout, id="ReadTimeout"),
+        pytest.param(httpcore.WriteTimeout("wt"), httpx.WriteTimeout, id="WriteTimeout"),
+        pytest.param(httpcore.PoolTimeout("pt"), httpx.PoolTimeout, id="PoolTimeout"),
+        pytest.param(
+            httpcore.TimeoutException("te"), httpx.TimeoutException, id="TimeoutException"
+        ),
+        pytest.param(httpcore.ConnectError("ce"), httpx.ConnectError, id="ConnectError"),
+        pytest.param(httpcore.ReadError("re"), httpx.ReadError, id="ReadError"),
+        pytest.param(httpcore.WriteError("we"), httpx.WriteError, id="WriteError"),
+        pytest.param(httpcore.NetworkError("ne"), httpx.NetworkError, id="NetworkError"),
+        pytest.param(httpcore.ProxyError("px"), httpx.ProxyError, id="ProxyError"),
+        pytest.param(
+            httpcore.UnsupportedProtocol("up"),
+            httpx.UnsupportedProtocol,
+            id="UnsupportedProtocol",
+        ),
+        pytest.param(
+            httpcore.LocalProtocolError("lp"),
+            httpx.LocalProtocolError,
+            id="LocalProtocolError",
+        ),
+        pytest.param(
+            httpcore.RemoteProtocolError("rp"),
+            httpx.RemoteProtocolError,
+            id="RemoteProtocolError",
+        ),
+        pytest.param(httpcore.ProtocolError("pe"), httpx.ProtocolError, id="ProtocolError"),
+    ],
+)
+def test_httpcore_errors_mapped(
+    core_exc: Exception,
+    expected_httpx_exc: type[httpx.RequestError],
+) -> None:
+    """ARCHITECTURE 7"""
+    transport = SafeTransport(Policy())
+    transport._pool = _SpyPool(error=core_exc)  # type: ignore[assignment]
+    req = httpx.Request("GET", "http://example.test/")
+    with transport, pytest.raises(expected_httpx_exc) as exc_info:
+        transport.handle_request(req)
+    assert type(exc_info.value) is expected_httpx_exc
+    assert exc_info.value.request is req
+    assert exc_info.value.__cause__ is core_exc
+
+
+def test_ssrf_error_passes_through() -> None:
+    """ARCHITECTURE 7"""
+    err = BlockedAddressError("example.test", "127.0.0.1", "loopback")
+    transport = SafeTransport(Policy())
+    transport._pool = _SpyPool(error=err)  # type: ignore[assignment]
+    req = httpx.Request("GET", "http://example.test/")
+    with transport, pytest.raises(BlockedAddressError) as exc_info:
+        transport.handle_request(req)
+    assert exc_info.value is err
+    assert exc_info.value.request is req
+
+
+def test_timeout_after_deadline_becomes_total_timeout(fake_clock: _FakeClock) -> None:
+    """FR-17 / M3 / T13"""
+
+    class _ExpiringTimeoutPool(_SpyPool):
+        def handle_request(self, request: httpcore.Request) -> httpcore.Response:
+            fake_clock.advance(5.0)
+            return super().handle_request(request)
+
+    core_err = httpcore.ReadTimeout("slow read")
+    transport = SafeTransport(Policy(total_timeout=3.0))
+    transport._pool = _ExpiringTimeoutPool(error=core_err)  # type: ignore[assignment]
+    req = httpx.Request("GET", "http://example.test/")
+    with transport, pytest.raises(TotalTimeoutError) as exc_info:
+        transport.handle_request(req)
+    assert exc_info.value.timeout == 3.0
+    assert exc_info.value.request is req
+    assert exc_info.value.__cause__ is core_err
+
+
+def test_timeout_before_deadline_stays_read_timeout(fake_clock: _FakeClock) -> None:
+    """ARCHITECTURE 5"""
+    core_err = httpcore.ReadTimeout("per-read timeout")
+    transport = SafeTransport(Policy(total_timeout=10.0))
+    transport._pool = _SpyPool(error=core_err)  # type: ignore[assignment]
+    req = httpx.Request("GET", "http://example.test/")
+    with transport, pytest.raises(httpx.ReadTimeout) as exc_info:
+        transport.handle_request(req)
+    assert not isinstance(exc_info.value, TotalTimeoutError)
+    assert exc_info.value.request is req
+
+
+def test_total_timeout_catchable_as_httpx_timeout(fake_clock: _FakeClock) -> None:
+    """ARCHITECTURE 7"""
+    transport = SafeTransport(Policy(total_timeout=1.0))
+    deadline = Deadline.start(1.0)
+    fake_clock.advance(2.0)
+    req = httpx.Request("GET", "http://example.test/")
+    with transport, use_deadline(deadline), pytest.raises(httpx.TimeoutException) as exc_info:
+        transport.handle_request(req)
+    assert isinstance(exc_info.value, TotalTimeoutError)
+    assert exc_info.value.request is req

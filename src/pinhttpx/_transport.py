@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import ssl
 from collections.abc import Iterable, Iterator, Mapping
-from typing import Any
+from typing import Any, NoReturn
 
+import anyio
 import httpcore
 import httpx
 
@@ -18,6 +19,7 @@ from pinhttpx._errors import (
     BlockedSchemeError,
     ResponseTooLargeError,
     SSRFError,
+    TotalTimeoutError,
     UnsupportedContentEncodingError,
 )
 from pinhttpx._policy import Policy
@@ -32,6 +34,56 @@ _DEFAULT_LIMITS = httpx.Limits(
     max_keepalive_connections=20,
     keepalive_expiry=5.0,
 )
+# Most-specific subclasses must precede their bases for single-pass lookup.
+_HTTPCORE_EXCEPTION_MAP: tuple[tuple[type[Exception], type[httpx.RequestError]], ...] = (
+    (httpcore.ConnectTimeout, httpx.ConnectTimeout),
+    (httpcore.ReadTimeout, httpx.ReadTimeout),
+    (httpcore.WriteTimeout, httpx.WriteTimeout),
+    (httpcore.PoolTimeout, httpx.PoolTimeout),
+    (httpcore.TimeoutException, httpx.TimeoutException),
+    (httpcore.ConnectError, httpx.ConnectError),
+    (httpcore.ReadError, httpx.ReadError),
+    (httpcore.WriteError, httpx.WriteError),
+    (httpcore.NetworkError, httpx.NetworkError),
+    (httpcore.ProxyError, httpx.ProxyError),
+    (httpcore.UnsupportedProtocol, httpx.UnsupportedProtocol),
+    (httpcore.LocalProtocolError, httpx.LocalProtocolError),
+    (httpcore.RemoteProtocolError, httpx.RemoteProtocolError),
+    (httpcore.ProtocolError, httpx.ProtocolError),
+)
+
+
+def _reraise_mapped(
+    exc: BaseException,
+    *,
+    request: httpx.Request,
+    policy: Policy,
+    deadline: Deadline,
+    deadline_scope: anyio.CancelScope | None = None,
+) -> NoReturn:
+    if isinstance(exc, SSRFError):
+        _attach_request(exc, request)
+        raise exc
+
+    if isinstance(
+        exc,
+        (httpcore.TimeoutException, httpx.TimeoutException, TimeoutError),
+    ) and (deadline.expired() or (deadline_scope is not None and deadline_scope.cancelled_caught)):
+        timeout_val = deadline.timeout if deadline.timeout is not None else policy.total_timeout
+        raise TotalTimeoutError(
+            f"total_timeout of {timeout_val}s exceeded",
+            timeout=timeout_val,
+            request=request,
+        ) from exc
+
+    for from_exc, to_exc in _HTTPCORE_EXCEPTION_MAP:
+        if isinstance(exc, from_exc):
+            raise to_exc(str(exc), request=request) from exc
+
+    if isinstance(exc, httpx.RequestError):
+        _attach_request(exc, request)
+
+    raise exc
 
 
 def _resolve_ssl_context(verify: ssl.SSLContext | bool) -> ssl.SSLContext:
@@ -211,9 +263,12 @@ class _SyncBody(httpx.SyncByteStream):
                 yield chunk
         except BaseException as exc:
             self.close()
-            if isinstance(exc, SSRFError):
-                _attach_request(exc, self._request)
-            raise
+            _reraise_mapped(
+                exc,
+                request=self._request,
+                policy=self._policy,
+                deadline=self._deadline,
+            )
 
     def close(self) -> None:
         if not self._closed:
@@ -270,9 +325,13 @@ class SafeTransport(httpx.BaseTransport):
         try:
             with use_deadline(deadline):
                 resp = self._pool.handle_request(core_req)
-        except SSRFError as exc:
-            _attach_request(exc, request)
-            raise
+        except BaseException as exc:
+            _reraise_mapped(
+                exc,
+                request=request,
+                policy=self.policy,
+                deadline=deadline,
+            )
 
         header_err = _response_header_error(request, resp, self.policy)
         if header_err is not None:
