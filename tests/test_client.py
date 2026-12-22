@@ -72,6 +72,7 @@ def _close_client(client: SafeClient | SafeAsyncClient) -> None:
         pytest.param("proxy", id="proxy"),
         pytest.param("proxies", id="proxies"),
         pytest.param("app", id="app"),
+        pytest.param("cert", id="cert"),
     ],
 )
 def test_forbidden_kwargs_refused(
@@ -82,6 +83,37 @@ def test_forbidden_kwargs_refused(
     kwargs: dict[str, Any] = {kwarg: object()}
     with pytest.raises(TypeError, match=kwarg):
         client_cls(**kwargs)
+
+
+@pytest.mark.parametrize("client_cls", _CLIENT_CLASSES, ids=["sync", "async"])
+def test_http1_false_refused(client_cls: type[SafeClient | SafeAsyncClient]) -> None:
+    """FR-14 / ARCHITECTURE 3.5"""
+    with pytest.raises(TypeError, match="http1"):
+        client_cls(http1=False)
+
+
+@pytest.mark.parametrize("client_cls", _CLIENT_CLASSES, ids=["sync", "async"])
+def test_http1_true_accepted(client_cls: type[SafeClient | SafeAsyncClient]) -> None:
+    """FR-14 / ARCHITECTURE 3.5"""
+    client = client_cls(http1=True)
+    try:
+        assert client.trust_env is False
+    finally:
+        _close_client(client)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        pytest.param({"cert": "x.pem"}, id="cert"),
+        pytest.param({"http1": False}, id="http1_false"),
+    ],
+)
+def test_safe_client_kwargs_refuses_ignored_kwargs(kwargs: dict[str, Any]) -> None:
+    """FR-14 / ARCHITECTURE 3.5"""
+    key = next(iter(kwargs))
+    with pytest.raises(TypeError, match=key):
+        safe_client_kwargs(Policy(), **kwargs)
 
 
 @pytest.mark.parametrize("client_cls", _CLIENT_CLASSES, ids=["sync", "async"])
@@ -210,6 +242,7 @@ def proxy_srv() -> Iterator[ServerInfo]:
         yield info
 
 
+# HTTPS_PROXY against an https:// target moves to MS8 with the TLS harness.
 @pytest.mark.parametrize("env_var", ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"])
 def test_env_proxies_ignored(
     mode: str,
@@ -429,6 +462,45 @@ def test_each_send_gets_fresh_deadline(
         anyio.run(_run, backend=mode)
 
     assert recorded == [1005.0, 1015.0]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_reused_request_gets_fresh_deadline(
+    mode: str,
+    http_srv: ServerInfo,
+    fake_clock: _FakeClock,
+    stream: bool,
+) -> None:
+    """FR-17: the same Request object sent twice gets the full budget each time."""
+    policy = _loopback_policy(http_srv.port, total_timeout=5.0)
+    url = http_srv.url("/ok")
+
+    if mode == "sync":
+        with SafeClient(policy) as client:
+            req = client.build_request("GET", url)
+            for _ in range(2):
+                resp = client.send(req, stream=stream)
+                try:
+                    resp.read()
+                finally:
+                    resp.close()
+                assert resp.status_code == 200
+                fake_clock.advance(10.0)
+    else:
+
+        async def _run() -> None:
+            async with SafeAsyncClient(policy) as client:
+                req = client.build_request("GET", url)
+                for _ in range(2):
+                    resp = await client.send(req, stream=stream)
+                    try:
+                        await resp.aread()
+                    finally:
+                        await resp.aclose()
+                    assert resp.status_code == 200
+                    fake_clock.advance(10.0)
+
+        anyio.run(_run, backend=mode)
 
 
 def test_run_helper_supports_resolver_table_and_inner(mode: str) -> None:

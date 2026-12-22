@@ -164,7 +164,9 @@ Client defaults: `follow_redirects=False`, `max_redirects=policy.max_redirects`,
 `policy.reject_content_encoding` is set. A caller's explicit `Accept-Encoding` is kept.
 
 These keyword arguments are refused with `TypeError`: `transport`, `mounts`, `proxy`, `proxies`, `app`,
-`http2=True` and `trust_env=True`. `http2=False` and `trust_env=False` are accepted as no-ops.
+`cert`, `http1=False`, `http2=True` and `trust_env=True` (`cert` and `http1=False` are refused because
+`httpx` would silently ignore them when a custom `transport` is supplied). `http1=True`, `http2=False`
+and `trust_env=False` are accepted as no-ops.
 
 `SafeClient.send()` and `SafeAsyncClient.send()` are overridden only to open a fresh deadline scope around
 the parent `send` (see section 5).

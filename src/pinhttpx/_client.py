@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ssl
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -14,7 +15,7 @@ from pinhttpx._transport import SafeAsyncTransport, SafeTransport
 
 __all__ = ["SafeAsyncClient", "SafeClient", "safe_client_kwargs"]
 
-_FORBIDDEN_KWARGS = ("transport", "mounts", "proxy", "proxies", "app")
+_FORBIDDEN_KWARGS = ("transport", "mounts", "proxy", "proxies", "app", "cert")
 
 
 def _prepare_client_kwargs(policy: Policy, kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -23,6 +24,8 @@ def _prepare_client_kwargs(policy: Policy, kwargs: dict[str, Any]) -> dict[str, 
             raise TypeError(f"{key!r} is not supported by pinhttpx clients")
 
     prepared = dict(kwargs)
+    if "http1" in prepared and not prepared.pop("http1"):
+        raise TypeError("http1=False is not supported; pinhttpx only supports HTTP/1.1")
     if "http2" in prepared and prepared.pop("http2"):
         raise TypeError("http2=True is not supported; pinhttpx only supports HTTP/1.1")
     if "trust_env" in prepared and prepared.pop("trust_env"):
@@ -42,16 +45,17 @@ def _merge_default_headers(policy: Policy, headers: Any) -> httpx.Headers:
     return merged
 
 
-def _set_client_headers(
+def _headers_fset(
     client_cls: type[httpx.Client] | type[httpx.AsyncClient],
-    instance: httpx.Client | httpx.AsyncClient,
-    policy: Policy,
-    value: Any,
-) -> None:
-    merged = _merge_default_headers(policy, value)
-    fset = getattr(client_cls.headers, "fset", None)
-    if fset is not None:
-        fset(instance, merged)
+) -> Callable[[Any, Any], None]:
+    prop = client_cls.headers
+    if not isinstance(prop, property) or prop.fset is None:
+        raise RuntimeError(f"{client_cls.__name__}.headers property has no setter")
+    return prop.fset
+
+
+_CLIENT_HEADERS_FSET = _headers_fset(httpx.Client)
+_ASYNC_CLIENT_HEADERS_FSET = _headers_fset(httpx.AsyncClient)
 
 
 def safe_client_kwargs(policy: Policy) -> dict[str, Any]:
@@ -96,7 +100,7 @@ class SafeClient(httpx.Client):
 
     @headers.setter
     def headers(self, value: Any) -> None:
-        _set_client_headers(httpx.Client, self, self.policy, value)
+        _CLIENT_HEADERS_FSET(self, _merge_default_headers(self.policy, value))
 
     def send(
         self,
@@ -144,7 +148,7 @@ class SafeAsyncClient(httpx.AsyncClient):
 
     @headers.setter
     def headers(self, value: Any) -> None:
-        _set_client_headers(httpx.AsyncClient, self, self.policy, value)
+        _ASYNC_CLIENT_HEADERS_FSET(self, _merge_default_headers(self.policy, value))
 
     async def send(
         self,
