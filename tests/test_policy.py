@@ -123,6 +123,27 @@ def test_host_denial_metadata(host: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("host", "ip"),
+    [
+        pytest.param("metadata.google.internal", "169.254.169.254", id="gcp-internal"),
+        pytest.param("metadata.goog", "169.254.169.254", id="gcp-short"),
+        pytest.param("metadata", "169.254.169.254", id="metadata"),
+        pytest.param("instance-data.ec2.internal", "fd00:ec2::254", id="ec2"),
+        pytest.param("metadata.azure.internal", "168.63.129.16", id="azure"),
+        pytest.param("metadata.tencentyun.com", "169.254.0.23", id="tencent"),
+    ],
+)
+def test_metadata_cannot_be_unlocked(host: str, ip: str) -> None:
+    """FR-03 / T2"""
+    policy = Policy(
+        allowed_hosts=[host, f"*.{host}"],
+        allow_networks=["0.0.0.0/0", "::/0"],
+    )
+    assert policy.host_denial(host) == "cloud metadata hostname"
+    assert policy.address_denial(ip) == "cloud metadata endpoint"
+
+
+@pytest.mark.parametrize(
     ("pattern", "url"),
     [
         pytest.param(

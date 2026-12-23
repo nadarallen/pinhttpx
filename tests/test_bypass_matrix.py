@@ -18,6 +18,7 @@ from pinhttpx import (
     Policy,
     SafeAsyncTransport,
     SafeTransport,
+    UnsupportedContentEncodingError,
     safe_client_kwargs,
 )
 from tests._fakes import (
@@ -597,6 +598,31 @@ def test_redirect_count_capped(mode: str) -> None:
             follow_redirects=True,
         )
     assert len(inner.dials) == expected_hops
+
+
+def test_compressed_redirect_rejected(mode: str) -> None:
+    """FR-18 / SECURITY.md"""
+    compressed_redirect = (
+        b"HTTP/1.1 302 Found\r\n"
+        b"Location: http://public2.test/\r\n"
+        b"Content-Encoding: gzip\r\n"
+        b"Content-Length: 0\r\n\r\n"
+    )
+    inner = _scripted_inner(mode, {("93.184.216.34", 80): compressed_redirect})
+    table = {"public.test": ["93.184.216.34"], "public2.test": ["93.184.216.35"]}
+    with pytest.raises(UnsupportedContentEncodingError) as exc_info:
+        run(
+            mode,
+            Policy(),
+            "GET",
+            "http://public.test/",
+            resolver_table=table,
+            inner=inner,
+            follow_redirects=True,
+        )
+    assert exc_info.value.encoding == "gzip"
+    assert len(inner.dials) == 1
+    assert inner.dials[0][0] == "93.184.216.34"
 
 
 # K. Proxy environment
