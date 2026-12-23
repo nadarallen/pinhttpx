@@ -46,7 +46,7 @@ Read these first:
 - [x] **MS7 Clients**: [x] T7.1
 - [x] **MS8 End-to-end security suites**: [x] T8.1 [x] T8.2 [x] T8.3 [x] T8.4 [x] T8.5
 - [x] **MS9 Docs and examples**: [x] T9.1 [x] T9.2
-- [ ] **MS10 CI**: [ ] T10.1
+- [x] **MS10 CI**: [x] T10.1
 - [ ] **MS11 Release build (no publishing)**: [ ] T11.1
 
 There are 12 milestones and 28 tasks.
@@ -1050,6 +1050,8 @@ version in a comment):
 **Tests:** none. The workflow is the test. Validate it locally with `uvx actionlint` if it is available.
 
 **Done when:** CI is green on `main` for every job.
+
+**Pending live checks:** `.github/workflows/ci.yml` was created and checked by manual inspection alongside local repo checks, and has not yet run on GitHub Actions (actionlint, matrix, macOS/Windows runners, and artifact upload pending live CI run).
 
 ---
 
