@@ -3,6 +3,7 @@
 from importlib.metadata import version as _version
 
 from pinhttpx._backend import SafeAsyncNetworkBackend, SafeNetworkBackend
+from pinhttpx._client import SafeAsyncClient, SafeClient, safe_client_kwargs
 from pinhttpx._errors import (
     BlockedAddressError,
     BlockedHostError,
@@ -32,8 +33,10 @@ __all__: list[str] = [
     "Resolver",
     "ResponseTooLargeError",
     "SSRFError",
+    "SafeAsyncClient",
     "SafeAsyncNetworkBackend",
     "SafeAsyncTransport",
+    "SafeClient",
     "SafeNetworkBackend",
     "SafeTransport",
     "TotalTimeoutError",
@@ -41,4 +44,5 @@ __all__: list[str] = [
     "__version__",
     "ip_block_reason",
     "is_public_ip",
+    "safe_client_kwargs",
 ]

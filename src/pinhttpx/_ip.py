@@ -61,6 +61,7 @@ BLOCKED_TABLE: tuple[tuple[IPNetwork, str], ...] = (
     (IPv6Network("64:ff9b::/96"), "NAT64 well-known prefix (RFC 6052)"),
     (IPv6Network("64:ff9b:1::/48"), "NAT64 local-use prefix (RFC 8215)"),
     (IPv6Network("100::/64"), "discard-only (RFC 6666)"),
+    (IPv6Network("100:0:0:1::/64"), "dummy prefix (RFC 9780)"),
     (IPv6Network("2001::/32"), "Teredo tunneling"),
     (IPv6Network("2001:2::/48"), "benchmarking (RFC 5180)"),
     (IPv6Network("2001:10::/28"), "ORCHID (deprecated, RFC 4843)"),

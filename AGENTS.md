@@ -61,5 +61,5 @@ say so in the commit message.
 | Format check | `uv run ruff format --check .` |
 | Types | `uv run mypy --strict` |
 | Tests | `uv run pytest` |
-| Coverage (from MS8) | `uv run pytest --cov=pinhttpx --cov-fail-under=90` |
+| Coverage (from MS8) | `uv run pytest` (`--cov=pinhttpx` in `addopts`, `fail_under = 90`) |
 | Build | `uv build` |

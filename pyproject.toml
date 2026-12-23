@@ -44,6 +44,7 @@ dev = [
     "fastapi",
     "build",
     "twine",
+    "packaging",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -58,8 +59,13 @@ exclude = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q --strict-markers"
-filterwarnings = ["error"]
+addopts = "-q --strict-markers --cov=pinhttpx"
+filterwarnings = [
+    "error",
+    # fastapi (examples only) imports opentelemetry._logs, which warns on import.
+    "ignore:The opentelemetry._logs module is deprecated:DeprecationWarning",
+]
+markers = ["slow: slow end-to-end timeout tests"]
 
 [tool.ruff]
 line-length = 100
@@ -68,9 +74,8 @@ src = ["src", "tests"]
 # Ruff 0.17+ includes "*.md" by default, so extend-include = ["*.md"] is redundant.
 
 [tool.ruff.format]
-# Pre-existing docs and README contain unformatted code blocks outside MS0 owned paths;
-# remove README.md here in T9.2 when README.md is rewritten.
-exclude = ["README.md", "docs/**"]
+# Pre-existing docs contain unformatted code blocks outside MS9 owned paths.
+exclude = ["docs/**"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "S", "SIM", "RUF", "PT"]
@@ -82,8 +87,7 @@ select = ["E", "F", "I", "UP", "B", "S", "SIM", "RUF", "PT"]
 [tool.mypy]
 strict = true
 python_version = "3.10"
-# Add "examples" in T9.1 once the examples/ directory exists.
-files = ["src", "tests"]
+files = ["src", "tests", "examples"]
 
 [tool.coverage.run]
 source = ["pinhttpx"]
@@ -91,4 +95,5 @@ branch = true
 
 [tool.coverage.report]
 show_missing = true
+fail_under = 90
 exclude_also = ["if TYPE_CHECKING:", "@overload"]

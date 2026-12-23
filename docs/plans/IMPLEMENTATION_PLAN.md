@@ -21,7 +21,7 @@ Read these first:
   ```
 
   `mypy` takes its file list from `pyproject.toml` (`src`, `tests`, `examples`). From milestone 8 on, `pytest`
-  also enforces `--cov-fail-under=90`.
+  also enforces `fail_under = 90` (via `--cov=pinhttpx` in `addopts`).
 - **Modes.** "Runs in all modes" means the test is parametrised over `mode ∈ {sync, asyncio, trio}` through
   the `mode` fixture (task T0.3).
 - **No dial.** `dials == []` means the `RecordingBackend` injected as `inner` recorded no `connect_tcp` call.
@@ -43,11 +43,11 @@ Read these first:
 - [x] **MS4 Deadline and resolution**: [x] T4.1 [x] T4.2
 - [x] **MS5 Network backend**: [x] T5.1 [x] T5.2 [x] T5.3
 - [x] **MS6 Transport**: [x] T6.1 [x] T6.2 [x] T6.3 [x] T6.4
-- [ ] **MS7 Clients**: [ ] T7.1
-- [ ] **MS8 End-to-end security suites**: [ ] T8.1 [ ] T8.2 [ ] T8.3 [ ] T8.4 [ ] T8.5
-- [ ] **MS9 Docs and examples**: [ ] T9.1 [ ] T9.2
-- [ ] **MS10 CI**: [ ] T10.1
-- [ ] **MS11 Release build (no publishing)**: [ ] T11.1
+- [x] **MS7 Clients**: [x] T7.1
+- [x] **MS8 End-to-end security suites**: [x] T8.1 [x] T8.2 [x] T8.3 [x] T8.4 [x] T8.5
+- [x] **MS9 Docs and examples**: [x] T9.1 [x] T9.2
+- [x] **MS10 CI**: [x] T10.1
+- [x] **MS11 Release build (no publishing)**: [x] T11.1
 
 There are 12 milestones and 28 tasks.
 
@@ -245,8 +245,8 @@ The table holds:
 - IPv4: `0.0.0.0/8`, `10/8`, `100.64/10`, `127/8`, `169.254/16`, `172.16/12`, `192.0.0/24`, `192.0.2/24`,
   `192.88.99/24`, `192.168/16`, `198.18/15`, `198.51.100/24`, `203.0.113/24`, `224/4`, `240/4`
 - IPv6: `::1/128`, `::/128`, `::/96`, `::ffff:0:0:0/96`, `64:ff9b::/96`, `64:ff9b:1::/48`, `100::/64`,
-  `2001::/32`, `2001:2::/48`, `2001:10::/28`, `2001:20::/28`, `2001:db8::/32`, `2002::/16`, `3fff::/20`,
-  `5f00::/16`, `fc00::/7`, `fe80::/10`, `fec0::/10`, `ff00::/8`
+  `100:0:0:1::/64`, `2001::/32`, `2001:2::/48`, `2001:10::/28`, `2001:20::/28`, `2001:db8::/32`,
+  `2002::/16`, `3fff::/20`, `5f00::/16`, `fc00::/7`, `fe80::/10`, `fec0::/10`, `ff00::/8`
 
 Version mismatch: an IPv4 address is never "in" an IPv6 network. Compare `version` before testing
 membership.
@@ -777,7 +777,7 @@ body wrapper still has it after `send` returns. The async override is the same.
 
 ## MS8 — End-to-end security suites
 
-From this milestone on, `pytest` runs with `--cov=pinhttpx --cov-fail-under=90`.
+From this milestone on, `pytest` runs with `--cov=pinhttpx` (via `addopts`) and `fail_under = 90`.
 
 ### T8.1 SSRF bypass matrix (`tests/test_bypass_matrix.py`)
 
@@ -831,8 +831,9 @@ test ID comment.
 
 **B. IPv6 literal forms** (`test_ipv6_literal_forms_blocked[<id>]`): all BlockedAddressError.
 `[::1]`, `[::]`, `[0:0:0:0:0:0:0:1]`, `[fe80::1]`, `[fe80::1%25eth0]`, `[fc00::1]`, `[fd00::1]`,
-`[fd00:ec2::254]` (metadata), `[fd20:ce::254]` (metadata), `[ff02::1]`, `[100::1]`, `[2001:db8::1]`,
-`[fec0::1]`, `[5f00::1]`, `[3fff::1]`, and `user:pw@[::1]`.
+`[fd00:ec2::254]` (metadata), `[fd20:ce::254]` (metadata), `[ff02::1]`, `[100::1]`,
+`[100:0:0:1::1]` (dummy-rfc9780), `[2001:db8::1]`, `[fec0::1]`, `[5f00::1]`, `[3fff::1]`,
+and `user:pw@[::1]`.
 
 **C. IPv4-mapped, compatible and SIIT** (`test_mapped_forms_blocked[<id>]`): all BlockedAddressError.
 `[::ffff:127.0.0.1]`, `[::ffff:7f00:1]`, `[0:0:0:0:0:ffff:127.0.0.1]`, `[::ffff:169.254.169.254]` (metadata),
@@ -1000,7 +1001,7 @@ versions (3.10 and the newest available).
 - `link_preview.py`: fetches a URL with a 1 MiB cap and extracts `<title>` with stdlib `html.parser`.
 
 **Tests:**
-- `test_fastapi_example_blocks_internal`: through FastAPI's `TestClient`, `url=http://127.0.0.1/` returns 400.
+- `test_fastapi_example_blocks_internal`: through `httpx.AsyncClient` with `httpx.ASGITransport`, `url=http://127.0.0.1/` returns 400.
 - `test_fastapi_example_allows_public` uses a fake resolver and a `ScriptedBackend`, injected through a
   module-level factory the example exposes for tests.
 - `test_link_preview_extracts_title` uses a local server and an allow policy.
@@ -1037,7 +1038,7 @@ version in a comment):
   `uv run ruff format --check .` and `uv run mypy --strict`.
 - `test`: a matrix of Python 3.10, 3.11, 3.12, 3.13 and 3.14 on ubuntu-latest, plus 3.12 on macos-latest
   and windows-latest. Runs `uv sync --locked`, then
-  `uv run pytest --cov=pinhttpx --cov-report=xml --cov-fail-under=90`. Set `fail-fast: false`.
+  `uv run pytest --cov-report=xml`. Set `fail-fast: false`.
 - `build`: needs `[lint, test]`. Runs `uv build`, `uvx twine check --strict dist/*`, and a smoke install:
   create a fresh venv, `pip install dist/*.whl`, then
   `python -c "import pinhttpx; print(pinhttpx.__version__)"`. Uploads `dist/` as the `dist` artifact with
@@ -1050,6 +1051,8 @@ version in a comment):
 
 **Done when:** CI is green on `main` for every job.
 
+**Pending live checks:** `.github/workflows/ci.yml` was created and checked by manual inspection alongside local repo checks, and has not yet run on GitHub Actions (actionlint, matrix, macOS/Windows runners, and artifact upload pending live CI run).
+
 ---
 
 ## MS11 — Release build (no publishing)
@@ -1060,7 +1063,7 @@ version in a comment):
 
 - `release.yml` is triggered on tags `v*` and by `workflow_dispatch`. It runs the same lint and test gate,
   then `uv build` and `twine check`, verifies that the tag matches `project.version`, and attaches `dist/*`
-  to the GitHub Release (`softprops/action-gh-release`, pinned SHA, `permissions: contents: write`).
+  to the GitHub Release (`gh release create --verify-tag`, so no third-party action holds `permissions: contents: write`; pre-release for PEP 440 a/b/rc/dev tags).
   **It does not publish to PyPI or any other package index.** There is no OIDC or `id-token` and no
   index-upload action.
 - `docs/RELEASING.md` gives the steps: bump the version, update the changelog, tag, push the tag, and check
@@ -1074,6 +1077,8 @@ version in a comment):
 
 **Done when:** a `workflow_dispatch` dry run produces `dist/*.whl` and `dist/*.tar.gz` as artifacts, and
 `twine check` passes.
+
+**Pending live checks:** `.github/workflows/release.yml` has not yet had a live `workflow_dispatch` dry run or `v*` tag run on GitHub Actions.
 
 ---
 
