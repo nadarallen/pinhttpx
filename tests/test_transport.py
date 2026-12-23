@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import gc
 import time
+import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -33,6 +35,14 @@ from tests._fakes import (
 from tests._servers import ServerInfo
 
 _OK_RESPONSE = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+
+# Upstream httpcore PR #1119: aborting an async body between chunks leaves
+# httpcore's inner asyncgens unclosed on Trio until GC.
+_HTTPCORE_ASYNCGEN_FILTER = (
+    r"ignore:Exception ignored (in|while finalizing generator).*"
+    r"(PoolByteStream|HTTP11ConnectionByteStream|AsyncHTTP11Connection\._receive_response_body)"
+    r".*:pytest.PytestUnraisableExceptionWarning"
+)
 
 
 def _loopback_policy(port: int, **overrides: Any) -> Policy:
@@ -370,6 +380,7 @@ def test_content_length_over_cap_rejected(mode: str, http_srv: ServerInfo) -> No
     assert exc_info.value.request.url.path == "/big"
 
 
+@pytest.mark.filterwarnings(_HTTPCORE_ASYNCGEN_FILTER)
 def test_streamed_over_cap_rejected(mode: str, http_srv: ServerInfo) -> None:
     """FR-16 / T12"""
     policy = _loopback_policy(http_srv.port, max_response_bytes=1000)
@@ -511,6 +522,28 @@ def test_pool_reusable_after_abort(mode: str, http_srv: ServerInfo) -> None:
     assert resp.content == b"ok"
 
 
+def test_async_body_closes_aiter_stream_on_abort(http_srv: ServerInfo) -> None:
+    """m3 / FR-16"""
+    policy = _loopback_policy(http_srv.port, max_response_bytes=1000)
+
+    async def _abort(client: httpx.AsyncClient) -> None:
+        with pytest.raises(ResponseTooLargeError):
+            await client.get(http_srv.url("/stream?n=100000"))
+
+    async def _run() -> None:
+        async with httpx.AsyncClient(transport=SafeAsyncTransport(policy)) as client:
+            await _abort(client)
+            gc.collect()
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        anyio.run(_run, backend="trio")
+        gc.collect()
+
+    assert not any("Response.aiter_stream" in str(w.message) for w in caught)
+
+
+@pytest.mark.filterwarnings(_HTTPCORE_ASYNCGEN_FILTER)
 def test_streaming_iter_raw_hits_cap(mode: str, http_srv: ServerInfo) -> None:
     """FR-16 / T12"""
     policy = _loopback_policy(http_srv.port, max_response_bytes=1000)

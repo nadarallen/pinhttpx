@@ -3,7 +3,14 @@
 from __future__ import annotations
 
 import ssl
-from collections.abc import AsyncIterable, AsyncIterator, Iterable, Iterator, Mapping
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterable,
+    AsyncIterator,
+    Iterable,
+    Iterator,
+    Mapping,
+)
 from typing import Any, NoReturn
 
 import anyio
@@ -315,11 +322,13 @@ class _AsyncBody(httpx.AsyncByteStream):
         self._policy = policy
         self._deadline = deadline
         self._closed = False
+        self._stream: AsyncIterator[bytes] | None = None
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         received = 0
         limit = self._policy.max_response_bytes
         stream = self._resp.aiter_stream()
+        self._stream = stream
         scope: anyio.CancelScope | None = None
         try:
             while True:
@@ -331,6 +340,7 @@ class _AsyncBody(httpx.AsyncByteStream):
                     try:
                         chunk = await anext(stream)
                     except StopAsyncIteration:
+                        self._stream = None
                         break
                 scope = None
                 received += len(chunk)
@@ -349,9 +359,15 @@ class _AsyncBody(httpx.AsyncByteStream):
             )
 
     async def aclose(self) -> None:
-        if not self._closed:
-            self._closed = True
-            await self._resp.aclose()
+        stream = self._stream
+        self._stream = None
+        try:
+            if isinstance(stream, AsyncGenerator):
+                await stream.aclose()
+        finally:
+            if not self._closed:
+                self._closed = True
+                await self._resp.aclose()
 
 
 class SafeTransport(httpx.BaseTransport):

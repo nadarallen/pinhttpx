@@ -116,6 +116,11 @@ def test_total_timeout_bounds_dns(mode: str) -> None:
     assert time.monotonic() - started < 1.5
 
 
+@pytest.mark.filterwarnings(
+    r"ignore:Exception ignored (in|while finalizing generator).*"
+    r"(PoolByteStream|HTTP11ConnectionByteStream|AsyncHTTP11Connection\._receive_response_body)"
+    r".*:pytest.PytestUnraisableExceptionWarning"
+)
 def test_streaming_body_respects_deadline_after_send_returns(
     mode: str,
     http_srv: ServerInfo,
