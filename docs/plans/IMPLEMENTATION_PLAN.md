@@ -44,7 +44,7 @@ Read these first:
 - [x] **MS5 Network backend**: [x] T5.1 [x] T5.2 [x] T5.3
 - [x] **MS6 Transport**: [x] T6.1 [x] T6.2 [x] T6.3 [x] T6.4
 - [x] **MS7 Clients**: [x] T7.1
-- [ ] **MS8 End-to-end security suites**: [x] T8.1 [x] T8.2 [x] T8.3 [ ] T8.4 [ ] T8.5
+- [ ] **MS8 End-to-end security suites**: [x] T8.1 [x] T8.2 [x] T8.3 [x] T8.4 [ ] T8.5
 - [ ] **MS9 Docs and examples**: [ ] T9.1 [ ] T9.2
 - [ ] **MS10 CI**: [ ] T10.1
 - [ ] **MS11 Release build (no publishing)**: [ ] T11.1
