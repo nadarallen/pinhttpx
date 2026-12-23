@@ -41,6 +41,7 @@ BLOCKED_IPV6_CASES = [
     pytest.param("fd12:3456::1", "unique local", id="ula-fd"),
     pytest.param("ff02::1", "multicast", id="multicast"),
     pytest.param("100::1", "discard", id="discard-only"),
+    pytest.param("100:0:0:1::1", "dummy prefix", id="dummy-prefix-rfc9780"),
     pytest.param("2001:2::1", "benchmarking", id="benchmarking-2001-2"),
     pytest.param("2001:db8::1", "documentation", id="doc-2001-db8"),
     pytest.param("2001:10::1", "ORCHID", id="orchid"),

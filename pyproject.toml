@@ -60,6 +60,7 @@ exclude = [
 testpaths = ["tests"]
 addopts = "-q --strict-markers"
 filterwarnings = ["error"]
+markers = ["slow: slow end-to-end timeout tests"]
 
 [tool.ruff]
 line-length = 100
@@ -91,4 +92,5 @@ branch = true
 
 [tool.coverage.report]
 show_missing = true
+fail_under = 90
 exclude_also = ["if TYPE_CHECKING:", "@overload"]
