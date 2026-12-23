@@ -47,7 +47,7 @@ Read these first:
 - [x] **MS8 End-to-end security suites**: [x] T8.1 [x] T8.2 [x] T8.3 [x] T8.4 [x] T8.5
 - [x] **MS9 Docs and examples**: [x] T9.1 [x] T9.2
 - [x] **MS10 CI**: [x] T10.1
-- [ ] **MS11 Release build (no publishing)**: [ ] T11.1
+- [x] **MS11 Release build (no publishing)**: [x] T11.1
 
 There are 12 milestones and 28 tasks.
 
@@ -1077,6 +1077,8 @@ version in a comment):
 
 **Done when:** a `workflow_dispatch` dry run produces `dist/*.whl` and `dist/*.tar.gz` as artifacts, and
 `twine check` passes.
+
+**Pending live checks:** `.github/workflows/release.yml` has not yet had a live `workflow_dispatch` dry run or `v*` tag run on GitHub Actions.
 
 ---
 

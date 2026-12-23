@@ -8,6 +8,8 @@ import re
 import sys
 from pathlib import Path
 
+from packaging.version import Version
+
 SRC_PACKAGE_DIR = Path(__file__).resolve().parent.parent / "src" / "pinhttpx"
 _PRIVATE_HTTPX_RE = re.compile(r"^(httpx|httpcore)\._")
 _REQ_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -30,6 +32,14 @@ def test_version_matches_metadata() -> None:
     import pinhttpx
 
     assert pinhttpx.__version__ == importlib.metadata.version("pinhttpx")
+
+
+def test_version_is_pep440() -> None:
+    """T11.1"""
+    import pinhttpx
+
+    parsed = Version(pinhttpx.__version__)
+    assert parsed.release
 
 
 def test_py_typed_present() -> None:
