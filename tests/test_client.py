@@ -9,6 +9,7 @@ from typing import Any
 import anyio
 import httpx
 import pytest
+import trustme
 
 from pinhttpx import (
     Policy,
@@ -21,7 +22,7 @@ from pinhttpx import (
 )
 from pinhttpx._deadline import DEADLINE_EXTENSION, Deadline
 from tests._fakes import AsyncScriptedBackend, ScriptedBackend
-from tests._servers import ServerInfo, http_server
+from tests._servers import ServerInfo, http_server, tls_server
 from tests.conftest import run
 
 _CLIENT_CLASSES: tuple[type[SafeClient | SafeAsyncClient], ...] = (
@@ -242,23 +243,44 @@ def proxy_srv() -> Iterator[ServerInfo]:
         yield info
 
 
-# HTTPS_PROXY against an https:// target moves to MS8 with the TLS harness.
 @pytest.mark.parametrize("env_var", ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"])
 def test_env_proxies_ignored(
     mode: str,
     monkeypatch: pytest.MonkeyPatch,
     http_srv: ServerInfo,
     proxy_srv: ServerInfo,
+    ca: trustme.CA,
     env_var: str,
 ) -> None:
-    """FR-14 / T7"""
+    """FR-14 / T7 / T15"""
     proxy_srv.requests.clear()
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
     monkeypatch.setenv(env_var, proxy_srv.url("/"))
-    policy = Policy(
-        allow_networks=["127.0.0.0/8"],
-        allowed_ports={http_srv.port, proxy_srv.port},
-    )
-    resp = run(mode, policy, "GET", http_srv.url("/ok"))
+
+    if env_var == "HTTPS_PROXY":
+        with tls_server(ca, "pinned.test") as tls_srv:
+            ctx = ssl.create_default_context()
+            ca.configure_trust(ctx)
+            policy = Policy(
+                allow_networks=["127.0.0.0/8"],
+                allowed_ports={tls_srv.port, proxy_srv.port},
+            )
+            resp = run(
+                mode,
+                policy,
+                "GET",
+                f"https://pinned.test:{tls_srv.port}/ok",
+                resolver_table={"pinned.test": ["127.0.0.1"]},
+                verify=ctx,
+            )
+    else:
+        policy = Policy(
+            allow_networks=["127.0.0.0/8"],
+            allowed_ports={http_srv.port, proxy_srv.port},
+        )
+        resp = run(mode, policy, "GET", http_srv.url("/ok"))
+
     assert resp.status_code == 200
     assert resp.content == b"ok"
     assert proxy_srv.requests == []
