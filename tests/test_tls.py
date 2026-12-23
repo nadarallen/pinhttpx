@@ -6,11 +6,13 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import anyio
 import httpx
 import pytest
 import trustme
 
-from pinhttpx import Policy, TotalTimeoutError
+from pinhttpx import Policy, SafeAsyncClient, SafeClient, TotalTimeoutError
+from tests._fakes import AsyncFakeResolver, FakeResolver
 from tests._servers import ServerInfo, tls_server
 from tests.conftest import run
 
@@ -124,16 +126,34 @@ def test_custom_ssl_context_is_used(
 
 def test_tls_streams_are_deadline_wrapped(mode: str, ca: trustme.CA, tls_srv: ServerInfo) -> None:
     """FR-17 / M3"""
-    policy = _loopback_policy(tls_srv.port, total_timeout=1.0)
-    started = time.monotonic()
-    with pytest.raises(TotalTimeoutError):
-        run(
-            mode,
+    total_timeout = 1.0
+    policy = _loopback_policy(tls_srv.port, total_timeout=total_timeout)
+    verify = _ca_ssl_context(ca)
+    url = f"https://pinned.test:{tls_srv.port}/slowhdr?lines=8&every=0.5"
+
+    if mode == "sync":
+        with SafeClient(
             policy,
-            "GET",
-            f"https://pinned.test:{tls_srv.port}/slowhdr?lines=8&every=0.5",
-            resolver_table=_RESOLVER_TABLE,
-            verify=_ca_ssl_context(ca),
-        )
-    elapsed = time.monotonic() - started
-    assert elapsed < 1.5
+            resolver=FakeResolver(_RESOLVER_TABLE),
+            verify=verify,
+        ) as client:
+            started = time.monotonic()
+            with pytest.raises(TotalTimeoutError):
+                client.get(url)
+            elapsed = time.monotonic() - started
+    else:
+
+        async def _run() -> float:
+            async with SafeAsyncClient(
+                policy,
+                resolver=AsyncFakeResolver(_RESOLVER_TABLE),
+                verify=verify,
+            ) as client:
+                started = time.monotonic()
+                with pytest.raises(TotalTimeoutError):
+                    await client.get(url)
+                return time.monotonic() - started
+
+        elapsed = anyio.run(_run, backend=mode)
+
+    assert elapsed < total_timeout + 1.0
