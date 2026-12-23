@@ -45,7 +45,7 @@ Read these first:
 - [x] **MS6 Transport**: [x] T6.1 [x] T6.2 [x] T6.3 [x] T6.4
 - [x] **MS7 Clients**: [x] T7.1
 - [x] **MS8 End-to-end security suites**: [x] T8.1 [x] T8.2 [x] T8.3 [x] T8.4 [x] T8.5
-- [ ] **MS9 Docs and examples**: [ ] T9.1 [ ] T9.2
+- [ ] **MS9 Docs and examples**: [x] T9.1 [ ] T9.2
 - [ ] **MS10 CI**: [ ] T10.1
 - [ ] **MS11 Release build (no publishing)**: [ ] T11.1
 
@@ -1001,7 +1001,7 @@ versions (3.10 and the newest available).
 - `link_preview.py`: fetches a URL with a 1 MiB cap and extracts `<title>` with stdlib `html.parser`.
 
 **Tests:**
-- `test_fastapi_example_blocks_internal`: through FastAPI's `TestClient`, `url=http://127.0.0.1/` returns 400.
+- `test_fastapi_example_blocks_internal`: through `httpx.AsyncClient` with `httpx.ASGITransport`, `url=http://127.0.0.1/` returns 400.
 - `test_fastapi_example_allows_public` uses a fake resolver and a `ScriptedBackend`, injected through a
   module-level factory the example exposes for tests.
 - `test_link_preview_extracts_title` uses a local server and an allow policy.

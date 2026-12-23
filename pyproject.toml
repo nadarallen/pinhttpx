@@ -83,8 +83,7 @@ select = ["E", "F", "I", "UP", "B", "S", "SIM", "RUF", "PT"]
 [tool.mypy]
 strict = true
 python_version = "3.10"
-# Add "examples" in T9.1 once the examples/ directory exists.
-files = ["src", "tests"]
+files = ["src", "tests", "examples"]
 
 [tool.coverage.run]
 source = ["pinhttpx"]
