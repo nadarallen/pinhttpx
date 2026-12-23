@@ -69,9 +69,8 @@ src = ["src", "tests"]
 # Ruff 0.17+ includes "*.md" by default, so extend-include = ["*.md"] is redundant.
 
 [tool.ruff.format]
-# Pre-existing docs and README contain unformatted code blocks outside MS0 owned paths;
-# remove README.md here in T9.2 when README.md is rewritten.
-exclude = ["README.md", "docs/**"]
+# Pre-existing docs contain unformatted code blocks outside MS9 owned paths.
+exclude = ["docs/**"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "S", "SIM", "RUF", "PT"]

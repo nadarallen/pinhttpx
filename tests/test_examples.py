@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import re
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
 import anyio
@@ -13,6 +15,9 @@ from examples import fastapi_webhook, link_preview
 
 from pinhttpx import Policy, SafeAsyncClient, SafeAsyncTransport
 from tests._fakes import AsyncScriptedBackend, async_fake_resolver
+
+_README_PATH = Path(__file__).resolve().parent.parent / "README.md"
+_PYTHON_FENCE_RE = re.compile(r"```python\n(.*?)```", re.DOTALL)
 
 
 class _HtmlTitleHandler(BaseHTTPRequestHandler):
@@ -98,3 +103,12 @@ def test_link_preview_extracts_title() -> None:
         )
         title = link_preview.fetch_title(f"http://127.0.0.1:{port}/", policy=policy)
     assert title == "Pinhttpx Preview"
+
+
+def test_readme_snippets_compile() -> None:
+    """T9.1"""
+    content = _README_PATH.read_text(encoding="utf-8")
+    snippets = _PYTHON_FENCE_RE.findall(content)
+    assert snippets
+    for idx, snippet in enumerate(snippets, start=1):
+        compile(snippet, f"README.md#snippet-{idx}", "exec")

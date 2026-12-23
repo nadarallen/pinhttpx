@@ -87,6 +87,15 @@ class Policy:
 
     Host and network tuple fields preserve caller order and duplicates, so
     equality depends on entry order.
+
+    Attributes:
+        reject_content_encoding: When ``True`` (default), reject non-identity
+            ``Content-Encoding`` responses before decoding so
+            ``max_response_bytes`` bounds the decoded payload and mitigates
+            decompression bombs (CVE-2026-142228 in httpx through 0.29.0).
+            Setting ``False`` disables this check and leaves the decoded body
+            size with no decoded-size limit (``max_response_bytes`` counts
+            wire bytes only).
     """
 
     allowed_schemes: frozenset[str]
