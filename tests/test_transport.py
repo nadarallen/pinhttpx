@@ -492,8 +492,7 @@ def test_compression_allowed_when_disabled(mode: str, http_srv: ServerInfo) -> N
     assert resp.content == b"ok"
 
 
-# Upstream httpcore PR #1119: aborted async streams leave httpcore asyncgens unclosed on Trio.
-@pytest.mark.filterwarnings("ignore:Exception ignored in.*:pytest.PytestUnraisableExceptionWarning")
+@pytest.mark.filterwarnings(_HTTPCORE_ASYNCGEN_FILTER)
 def test_pool_reusable_after_abort(mode: str, http_srv: ServerInfo) -> None:
     """FR-16 / LESSONS"""
     policy = _loopback_policy(http_srv.port, max_response_bytes=1000)
@@ -514,9 +513,11 @@ def test_pool_reusable_after_abort(mode: str, http_srv: ServerInfo) -> None:
                 for path in ("/big?n=100000", "/stream?n=100000", "/big?n=5000"):
                     with pytest.raises(ResponseTooLargeError):
                         await client.get(http_srv.url(path))
+                gc.collect()
                 return await client.get(http_srv.url("/ok"))
 
         resp = anyio.run(_run, backend=mode)
+        gc.collect()
 
     assert resp.status_code == 200
     assert resp.content == b"ok"
