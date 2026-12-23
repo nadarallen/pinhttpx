@@ -58,7 +58,7 @@ exclude = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q --strict-markers"
+addopts = "-q --strict-markers --cov=pinhttpx"
 filterwarnings = ["error"]
 markers = ["slow: slow end-to-end timeout tests"]
 

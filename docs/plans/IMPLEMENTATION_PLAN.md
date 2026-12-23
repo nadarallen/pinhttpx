@@ -21,7 +21,7 @@ Read these first:
   ```
 
   `mypy` takes its file list from `pyproject.toml` (`src`, `tests`, `examples`). From milestone 8 on, `pytest`
-  also enforces `--cov-fail-under=90`.
+  also enforces `fail_under = 90` (via `--cov=pinhttpx` in `addopts`).
 - **Modes.** "Runs in all modes" means the test is parametrised over `mode ∈ {sync, asyncio, trio}` through
   the `mode` fixture (task T0.3).
 - **No dial.** `dials == []` means the `RecordingBackend` injected as `inner` recorded no `connect_tcp` call.
@@ -777,7 +777,7 @@ body wrapper still has it after `send` returns. The async override is the same.
 
 ## MS8 — End-to-end security suites
 
-From this milestone on, `pytest` runs with `--cov=pinhttpx --cov-fail-under=90`.
+From this milestone on, `pytest` runs with `--cov=pinhttpx` (via `addopts`) and `fail_under = 90`.
 
 ### T8.1 SSRF bypass matrix (`tests/test_bypass_matrix.py`)
 
@@ -1037,7 +1037,7 @@ version in a comment):
   `uv run ruff format --check .` and `uv run mypy --strict`.
 - `test`: a matrix of Python 3.10, 3.11, 3.12, 3.13 and 3.14 on ubuntu-latest, plus 3.12 on macos-latest
   and windows-latest. Runs `uv sync --locked`, then
-  `uv run pytest --cov=pinhttpx --cov-report=xml --cov-fail-under=90`. Set `fail-fast: false`.
+  `uv run pytest --cov-report=xml`. Set `fail-fast: false`.
 - `build`: needs `[lint, test]`. Runs `uv build`, `uvx twine check --strict dist/*`, and a smoke install:
   create a fresh venv, `pip install dist/*.whl`, then
   `python -c "import pinhttpx; print(pinhttpx.__version__)"`. Uploads `dist/` as the `dist` artifact with
