@@ -481,6 +481,8 @@ def test_compression_allowed_when_disabled(mode: str, http_srv: ServerInfo) -> N
     assert resp.content == b"ok"
 
 
+# Upstream httpcore PR #1119: aborted async streams leave httpcore asyncgens unclosed on Trio.
+@pytest.mark.filterwarnings("ignore:Exception ignored in.*:pytest.PytestUnraisableExceptionWarning")
 def test_pool_reusable_after_abort(mode: str, http_srv: ServerInfo) -> None:
     """FR-16 / LESSONS"""
     policy = _loopback_policy(http_srv.port, max_response_bytes=1000)
