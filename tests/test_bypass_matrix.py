@@ -578,8 +578,14 @@ def test_relative_redirect_stays_on_validated_origin(mode: str) -> None:
 def test_redirect_count_capped(mode: str) -> None:
     """FR-06 / ARCHITECTURE 3.1"""
     policy = Policy(max_redirects=3)
-    loop_resp = _redirect_payload(302, "/loop")
-    inner = _scripted_inner(mode, {("93.184.216.34", 80): loop_resp * 10})
+    loop_resp = (
+        b"HTTP/1.1 302 Redirect\r\n"
+        b"Location: /loop\r\n"
+        b"Connection: close\r\n"
+        b"Content-Length: 0\r\n\r\n"
+    )
+    expected_hops = policy.max_redirects + 1
+    inner = _scripted_inner(mode, {("93.184.216.34", 80): [loop_resp] * expected_hops})
     with pytest.raises(httpx.TooManyRedirects):
         run(
             mode,
@@ -590,6 +596,7 @@ def test_redirect_count_capped(mode: str) -> None:
             inner=inner,
             follow_redirects=True,
         )
+    assert len(inner.dials) == expected_hops
 
 
 # K. Proxy environment
