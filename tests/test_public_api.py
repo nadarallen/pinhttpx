@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import importlib.metadata
 import importlib.resources
+import inspect
 import re
 import sys
 from pathlib import Path
@@ -112,3 +113,83 @@ def test_all_is_sorted_and_exported() -> None:
     assert pinhttpx.__all__ == sorted(set(pinhttpx.__all__))
     for name in pinhttpx.__all__:
         assert hasattr(pinhttpx, name)
+
+
+def test_public_names_exact() -> None:
+    """ARCHITECTURE 3"""
+    import pinhttpx
+
+    expected = {
+        "AsyncResolver",
+        "BlockedAddressError",
+        "BlockedHostError",
+        "BlockedPortError",
+        "BlockedRequestError",
+        "BlockedSchemeError",
+        "Policy",
+        "Resolver",
+        "ResponseTooLargeError",
+        "SSRFError",
+        "SafeAsyncClient",
+        "SafeAsyncNetworkBackend",
+        "SafeAsyncTransport",
+        "SafeClient",
+        "SafeNetworkBackend",
+        "SafeTransport",
+        "TotalTimeoutError",
+        "UnsupportedContentEncodingError",
+        "__version__",
+        "ip_block_reason",
+        "is_public_ip",
+        "safe_client_kwargs",
+    }
+    assert set(pinhttpx.__all__) == expected
+
+
+def test_signatures_match_contract() -> None:
+    """ARCHITECTURE 3.1 / 3.4 / 3.5"""
+    import pinhttpx
+
+    policy_params = [
+        (p.name, p.kind) for p in inspect.signature(pinhttpx.Policy.__init__).parameters.values()
+    ]
+    assert policy_params == [
+        ("self", inspect.Parameter.POSITIONAL_OR_KEYWORD),
+        ("allowed_schemes", inspect.Parameter.KEYWORD_ONLY),
+        ("allowed_ports", inspect.Parameter.KEYWORD_ONLY),
+        ("allowed_hosts", inspect.Parameter.KEYWORD_ONLY),
+        ("blocked_hosts", inspect.Parameter.KEYWORD_ONLY),
+        ("allow_networks", inspect.Parameter.KEYWORD_ONLY),
+        ("block_networks", inspect.Parameter.KEYWORD_ONLY),
+        ("max_response_bytes", inspect.Parameter.KEYWORD_ONLY),
+        ("max_redirects", inspect.Parameter.KEYWORD_ONLY),
+        ("total_timeout", inspect.Parameter.KEYWORD_ONLY),
+        ("reject_content_encoding", inspect.Parameter.KEYWORD_ONLY),
+        ("allow_unsafe_extensions", inspect.Parameter.KEYWORD_ONLY),
+    ]
+
+    for client_cls in (pinhttpx.SafeClient, pinhttpx.SafeAsyncClient):
+        client_params = [
+            (p.name, p.kind) for p in inspect.signature(client_cls.__init__).parameters.values()
+        ]
+        assert client_params == [
+            ("self", inspect.Parameter.POSITIONAL_OR_KEYWORD),
+            ("policy", inspect.Parameter.POSITIONAL_OR_KEYWORD),
+            ("resolver", inspect.Parameter.KEYWORD_ONLY),
+            ("verify", inspect.Parameter.KEYWORD_ONLY),
+            ("limits", inspect.Parameter.KEYWORD_ONLY),
+            ("kwargs", inspect.Parameter.VAR_KEYWORD),
+        ]
+
+    for transport_cls in (pinhttpx.SafeTransport, pinhttpx.SafeAsyncTransport):
+        transport_params = [
+            (p.name, p.kind) for p in inspect.signature(transport_cls.__init__).parameters.values()
+        ]
+        assert transport_params == [
+            ("self", inspect.Parameter.POSITIONAL_OR_KEYWORD),
+            ("policy", inspect.Parameter.POSITIONAL_OR_KEYWORD),
+            ("verify", inspect.Parameter.KEYWORD_ONLY),
+            ("limits", inspect.Parameter.KEYWORD_ONLY),
+            ("resolver", inspect.Parameter.KEYWORD_ONLY),
+            ("network_backend", inspect.Parameter.KEYWORD_ONLY),
+        ]
