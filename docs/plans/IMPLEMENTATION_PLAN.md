@@ -1063,7 +1063,7 @@ version in a comment):
 
 - `release.yml` is triggered on tags `v*` and by `workflow_dispatch`. It runs the same lint and test gate,
   then `uv build` and `twine check`, verifies that the tag matches `project.version`, and attaches `dist/*`
-  to the GitHub Release (`softprops/action-gh-release`, pinned SHA, `permissions: contents: write`).
+  to the GitHub Release (`gh release create --verify-tag`, so no third-party action holds `permissions: contents: write`; pre-release for PEP 440 a/b/rc/dev tags).
   **It does not publish to PyPI or any other package index.** There is no OIDC or `id-token` and no
   index-upload action.
 - `docs/RELEASING.md` gives the steps: bump the version, update the changelog, tag, push the tag, and check

@@ -29,7 +29,7 @@
    git tag -a "v<version>" -m "Release v<version>"
    git push origin "v<version>"
    ```
-   Tags containing `-` are automatically marked as prereleases on GitHub.
+   PEP 440 pre-release and dev tags (for example `v0.1.0rc1`, `v0.1.0.dev0`) are marked as prereleases on GitHub.
 5. **Check the GitHub Release assets.**
    Wait for the **Release** workflow to finish, then verify the GitHub Release contains both
    `pinhttpx-<version>-py3-none-any.whl` and `pinhttpx-<version>.tar.gz` and that the generated

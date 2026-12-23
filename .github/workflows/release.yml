@@ -106,7 +106,8 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           args=(--verify-tag --generate-notes)
-          if [[ "$TAG" == *-* ]]; then
+          # PEP 440 pre-release or dev tags (v0.1.0a1, v0.1.0rc1, v0.1.0.dev0).
+          if [[ "$TAG" =~ (a|b|rc|\.dev)[0-9]+$ ]]; then
             args+=(--prerelease)
           fi
           gh release create "$TAG" dist/* "${args[@]}"
