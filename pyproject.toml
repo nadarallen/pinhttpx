@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pinhttpx"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "SSRF-safe transports and clients for httpx, sync and async"
 readme = "README.md"
 requires-python = ">=3.11"
