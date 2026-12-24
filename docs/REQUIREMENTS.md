@@ -37,7 +37,7 @@ IDs are stable. Never renumber or drop one. A requirement that is withdrawn stay
 | NFR-01 | Typing | `py.typed` shipped; `mypy --strict` clean on `src` and `tests` |
 | NFR-02 | Lint and format | `ruff check .` and `ruff format --check .` clean, Markdown included |
 | NFR-03 | Coverage | ≥ 90 % line and branch, enforced in CI |
-| NFR-04 | Python versions | 3.10, 3.11, 3.12, 3.13, 3.14 in the CI matrix |
+| NFR-04 | Python versions | 3.11, 3.12, 3.13, 3.14, 3.15 in the CI matrix |
 | NFR-05 | Runtime dependencies | `httpx`, `httpcore`, `anyio`, `idna` only, each declared explicitly with bounds |
 | NFR-06 | Public APIs only | no imports from `httpx._*` or `httpcore._*`; enforced by a test |
 | NFR-07 | No secrets and no personal or absolute local paths in the repository | checked in review |

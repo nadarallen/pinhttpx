@@ -357,7 +357,7 @@ httpx.TransportError
 | `idna` | `>=3.7` | UTS #46 host normalisation (FR-15); already in httpx's stack, declared because it is imported |
 | dev: `pytest`, `pytest-cov`, `anyio[trio]`, `trustme`, `ruff`, `mypy`, `fastapi`, `build`, `twine` | latest at lock time | tests, TLS test certificates, trio parity, lint, types, examples, packaging checks |
 
-The tooling is `uv`, with the `hatchling` build backend and a `src/` layout. Python is 3.10 or later.
+The tooling is `uv`, with the `hatchling` build backend and a `src/` layout. Python is 3.11 or later.
 Imports from `httpx._*` and `httpcore._*` are forbidden (NFR-06).
 
 ## 9. Directory layout to build
