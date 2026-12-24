@@ -316,11 +316,13 @@ class _AsyncBody(httpx.AsyncByteStream):
         request: httpx.Request,
         policy: Policy,
         deadline: Deadline,
+        gate: anyio.Semaphore | None = None,
     ) -> None:
         self._resp = resp
         self._request = request
         self._policy = policy
         self._deadline = deadline
+        self._gate = gate
         self._closed = False
         self._stream: AsyncIterator[bytes] | None = None
 
@@ -367,7 +369,11 @@ class _AsyncBody(httpx.AsyncByteStream):
         finally:
             if not self._closed:
                 self._closed = True
-                await self._resp.aclose()
+                try:
+                    await self._resp.aclose()
+                finally:
+                    if self._gate is not None:
+                        self._gate.release()
 
 
 class SafeTransport(httpx.BaseTransport):
@@ -450,6 +456,11 @@ class SafeAsyncTransport(httpx.AsyncBaseTransport):
     ) -> None:
         self.policy: Policy = policy if policy is not None else Policy()
         effective_limits = _resolve_limits(limits)
+        self._gate: anyio.Semaphore | None = (
+            anyio.Semaphore(effective_limits.max_connections)
+            if effective_limits.max_connections is not None
+            else None
+        )
         self._pool = httpcore.AsyncConnectionPool(
             ssl_context=_resolve_ssl_context(verify),
             max_connections=effective_limits.max_connections,
@@ -471,10 +482,26 @@ class SafeAsyncTransport(httpx.AsyncBaseTransport):
 
         deadline, core_req = _prepare_hop(self.policy, request, request.stream)
         scope: anyio.CancelScope | None = None
+        acquired = False
         try:
             with use_deadline(deadline), anyio.fail_after(deadline.remaining()) as scope:
+                if self._gate is not None:
+                    try:
+                        self._gate.acquire_nowait()
+                        acquired = True
+                    except anyio.WouldBlock:
+                        pool_timeout = core_req.extensions.get("timeout", {}).get("pool")
+                        with anyio.move_on_after(pool_timeout):
+                            await self._gate.acquire()
+                            acquired = True
+                    if not acquired:
+                        raise httpcore.PoolTimeout(
+                            "Pool timeout while waiting for a connection slot"
+                        )
                 resp = await self._pool.handle_async_request(core_req)
         except BaseException as exc:
+            if acquired and self._gate is not None:
+                self._gate.release()
             _reraise_mapped(
                 exc,
                 request=request,
@@ -485,8 +512,12 @@ class SafeAsyncTransport(httpx.AsyncBaseTransport):
 
         header_err = _response_header_error(request, resp, self.policy)
         if header_err is not None:
-            with anyio.CancelScope(shield=True):
-                await resp.aclose()
+            try:
+                with anyio.CancelScope(shield=True):
+                    await resp.aclose()
+            finally:
+                if acquired and self._gate is not None:
+                    self._gate.release()
             raise header_err
 
         return httpx.Response(
@@ -497,6 +528,7 @@ class SafeAsyncTransport(httpx.AsyncBaseTransport):
                 request=request,
                 policy=self.policy,
                 deadline=deadline,
+                gate=self._gate if acquired else None,
             ),
             extensions=resp.extensions,
         )

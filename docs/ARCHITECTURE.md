@@ -298,7 +298,12 @@ Where the deadline is enforced:
   clamps the timeout. A server that drips one header byte at a time therefore cannot outlast the deadline.
 - **Body iteration:** the response stream wrapper enters `use_deadline(deadline)` around each inner chunk
   read, so the context variable is right even when the caller streams the body later, in another frame.
-- **Async:** `handle_async_request` additionally runs under `anyio.fail_after(remaining)`.
+- **Async:** `handle_async_request` additionally runs under `anyio.fail_after(remaining)`. When
+  `max_connections` is set, `SafeAsyncTransport` gates `handle_async_request` with an
+  `anyio.Semaphore(max_connections)` before entering `httpcore.AsyncConnectionPool`, holding the slot until
+  the response closes (or on error/cancellation). Waiting on the gate is bounded by the clamped
+  `timeout.pool` and counts against `total_timeout`. This prevents httpcore's internal pool semaphore from
+  leaking slots when `anyio.fail_after` cancels a waiting request (httpcore issue 1093).
 - **Mapping:** any httpcore or httpx timeout, `TimeoutError` or anyio cancellation-by-deadline that happens
   while `deadline.expired()` is true becomes `TotalTimeoutError`. A timeout before the deadline keeps its
   normal httpx type (`ConnectTimeout`, `ReadTimeout`, ...).
@@ -352,7 +357,7 @@ httpx.TransportError
 | `idna` | `>=3.7` | UTS #46 host normalisation (FR-15); already in httpx's stack, declared because it is imported |
 | dev: `pytest`, `pytest-cov`, `anyio[trio]`, `trustme`, `ruff`, `mypy`, `fastapi`, `build`, `twine` | latest at lock time | tests, TLS test certificates, trio parity, lint, types, examples, packaging checks |
 
-The tooling is `uv`, with the `hatchling` build backend and a `src/` layout. Python is 3.10 or later.
+The tooling is `uv`, with the `hatchling` build backend and a `src/` layout. Python is 3.11 or later.
 Imports from `httpx._*` and `httpcore._*` are forbidden (NFR-06).
 
 ## 9. Directory layout to build

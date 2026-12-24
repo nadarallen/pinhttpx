@@ -133,12 +133,11 @@ See [`examples/fastapi_webhook.py`](examples/fastapi_webhook.py) and
 
 ## Limitations and residual risks
 
-- **Open known issue — async pool contention under deadlines (F1):** Under contended deadlines,
-  or when a caller task is cancelled (`task.cancel()`) during a request, a shared
-  `SafeAsyncClient`'s httpcore pool slots can stay stuck until the client is recreated. Mitigation
-  for now: use per-task clients, or recreate the client after `TotalTimeoutError` or cancellation.
-  Tracked by `tests/test_pool_contention.py` (`test_pool_recovers_after_contended_deadlines`); a
-  fix is pending a design decision.
+- **Async pool slots under hard task cancellation (F1):** Contended deadlines are handled by
+  `SafeAsyncTransport`'s `anyio.Semaphore` gate, so pool slots recover after `TotalTimeoutError` or
+  `PoolTimeout`. However, if a caller hard-cancels a task with `asyncio` `task.cancel()` mid-request,
+  httpcore's internal pool slots can still stay stuck (httpcore issue 1093). Mitigation: recreate the
+  client after external task cancellation.
 - **Opting out of `reject_content_encoding` (CVE-2026-142228):** `httpx` through `0.29.0` has an
   unpatched decompression-bomb vulnerability (CVE-2026-142228). Default `Policy` blocks compressed
   responses before decoding, but setting `reject_content_encoding=False` disables this check and

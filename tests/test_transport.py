@@ -733,3 +733,90 @@ def test_async_cancellation_mid_body_leaves_pool_usable(
     resp = anyio.run(_run, backend=backend)
     assert resp.status_code == 200
     assert resp.content == b"ok"
+
+
+def test_async_gate_pool_timeout_and_release(http_srv: ServerInfo) -> None:
+    """F1: gate bounds pool wait and releases on close."""
+    policy = _loopback_policy(http_srv.port)
+    limits = httpx.Limits(max_connections=1)
+
+    async def _run() -> None:
+        async with httpx.AsyncClient(transport=SafeAsyncTransport(policy, limits=limits)) as client:
+            req1 = client.build_request("GET", http_srv.url("/ok"))
+            resp1 = await client.send(req1, stream=True)
+            try:
+                with pytest.raises(httpx.PoolTimeout):
+                    await client.get(
+                        http_srv.url("/ok"),
+                        timeout=httpx.Timeout(5.0, pool=0.05),
+                    )
+            finally:
+                await resp1.aclose()
+
+            resp2 = await client.get(http_srv.url("/ok"))
+            assert resp2.status_code == 200
+
+    anyio.run(_run, backend="asyncio")
+
+
+def test_async_gate_double_close_releases_once(http_srv: ServerInfo) -> None:
+    """F1: closing a response twice does not release two gate slots."""
+    policy = _loopback_policy(http_srv.port)
+    limits = httpx.Limits(max_connections=1)
+
+    async def _run() -> None:
+        async with httpx.AsyncClient(transport=SafeAsyncTransport(policy, limits=limits)) as client:
+            resp1 = await client.send(client.build_request("GET", http_srv.url("/ok")), stream=True)
+            await resp1.aclose()
+            await resp1.aclose()
+
+            resp2 = await client.send(client.build_request("GET", http_srv.url("/ok")), stream=True)
+            try:
+                with pytest.raises(httpx.PoolTimeout):
+                    await client.get(
+                        http_srv.url("/ok"),
+                        timeout=httpx.Timeout(5.0, pool=0.05),
+                    )
+            finally:
+                await resp2.aclose()
+
+    anyio.run(_run, backend="asyncio")
+
+
+def test_async_gate_releases_on_header_error(http_srv: ServerInfo) -> None:
+    """F1: response rejected by Content-Length header check releases its gate slot."""
+    policy = _loopback_policy(http_srv.port, max_response_bytes=100)
+    limits = httpx.Limits(max_connections=1)
+
+    async def _run() -> None:
+        async with httpx.AsyncClient(transport=SafeAsyncTransport(policy, limits=limits)) as client:
+            with pytest.raises(ResponseTooLargeError):
+                await client.get(http_srv.url("/big?n=1000"))
+            resp = await client.get(http_srv.url("/ok"))
+            assert resp.status_code == 200
+
+    anyio.run(_run, backend="asyncio")
+
+
+def test_async_gate_pool_zero_uses_free_slot(http_srv: ServerInfo) -> None:
+    """F1: pool=0 means do not wait; a free slot is still used."""
+
+    async def _run() -> httpx.Response:
+        transport = SafeAsyncTransport(_loopback_policy(http_srv.port))
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await client.get(http_srv.url("/ok"), timeout=httpx.Timeout(5.0, pool=0))
+
+    assert anyio.run(_run).status_code == 200
+
+
+def test_async_gate_without_timeout_extension(http_srv: ServerInfo) -> None:
+    """F1: a direct call with no timeout extension and no total_timeout works."""
+
+    async def _run() -> int:
+        policy = _loopback_policy(http_srv.port, total_timeout=None)
+        async with SafeAsyncTransport(policy) as transport:
+            resp = await transport.handle_async_request(httpx.Request("GET", http_srv.url("/ok")))
+            await resp.aclose()
+            return resp.status_code
+
+    assert anyio.run(_run) == 200

@@ -76,7 +76,7 @@ The prototype review left 8 failing tests. Their intent is reproduced here:
 
 **Contents of `pyproject.toml`:**
 - `[build-system]` uses hatchling. `[project]`: `name = "pinhttpx"`, `version = "0.1.0.dev0"`,
-  `requires-python = ">=3.10"`, `license = "MIT"`, `license-files = ["LICENSE"]`, the readme, a
+  `requires-python = ">=3.11"`, `license = "MIT"`, `license-files = ["LICENSE"]`, the readme, a
   description, keywords, classifiers (Alpha, Typed, Security), and `authors = [{ name = "Allen Nadar" }]`
   with no email.
 - `dependencies = ["httpx>=0.28,<1", "httpcore>=1.0.5,<2", "anyio>=4", "idna>=3.7"]`.
@@ -95,7 +95,7 @@ The prototype review left 8 failing tests. Their intent is reproduced here:
 **Tests:** none. The acceptance command running green on an empty test suite is the check, so add the
 trivial `tests/test_public_api.py::test_package_imports` from T0.2 in the same PR.
 
-**Edge cases:** `uv sync` must work on 3.10. Do not pin a ruff version that cannot parse 3.10 targets.
+**Edge cases:** `uv sync` must work on 3.11. Do not pin a ruff version that cannot parse 3.11 targets.
 
 **Done when:** `uv sync` succeeds, and the acceptance command passes once T0.2 lands.
 
@@ -284,9 +284,9 @@ membership.
 - `test_is_public_ip_matches_reason`: for every case above, `is_public_ip(x) == (ip_block_reason(x) is None)`.
 
 **Edge cases:** `ipaddress` behaviour differs between Python versions, which is why the table is explicit.
-Tests must pass on 3.10 to 3.14 unchanged. A zone ID on an IPv4 string is invalid.
+Tests must pass on 3.11 to 3.15 unchanged. A zone ID on an IPv4 string is invalid.
 
-**Done when:** the acceptance command passes, and the 3.10 and 3.12 local runs agree.
+**Done when:** the acceptance command passes, and the 3.11 and 3.12 local runs agree.
 
 ### T2.2 Embedded IPv4 in transition addresses (fixes M2)
 
@@ -723,6 +723,8 @@ Export it.
 **Behaviour:** the same as sync, using `AsyncConnectionPool` and `_AsyncBody`. In addition,
 `handle_async_request` runs `pool.handle_async_request` under `anyio.fail_after(deadline.remaining())` when the
 deadline is bounded, and the body iteration does the same per chunk.
+A semaphore sized to `max_connections` admits each request before it reaches the pool and is released when the
+response closes. Waiting for a slot counts against the pool timeout and raises `PoolTimeout`.
 
 **Tests:** every T6.1–T6.3 test runs on asyncio and trio as well, plus:
 - `test_async_cancellation_mid_body_leaves_pool_usable[asyncio|trio]`: cancel a `/drip` read with a cancel
@@ -986,7 +988,7 @@ these tests `@pytest.mark.slow`, but they still run in CI.
   `SafeTransport.__init__` has the documented parameter names and kinds.
 
 **Done when (MS8):** the acceptance command passes with coverage ≥ 90 %, locally on at least two Python
-versions (3.10 and the newest available).
+versions (3.11 and the newest available).
 
 ---
 
@@ -1036,7 +1038,7 @@ command passes.
 version in a comment):
 - `lint`: ubuntu-latest, uv, Python 3.13. Runs `uv sync --locked`, `uv run ruff check .`,
   `uv run ruff format --check .` and `uv run mypy --strict`.
-- `test`: a matrix of Python 3.10, 3.11, 3.12, 3.13 and 3.14 on ubuntu-latest, plus 3.12 on macos-latest
+- `test`: a matrix of Python 3.11, 3.12, 3.13, 3.14 and 3.15 on ubuntu-latest, plus 3.12 on macos-latest
   and windows-latest. Runs `uv sync --locked`, then
   `uv run pytest --cov-report=xml`. Set `fail-fast: false`.
 - `build`: needs `[lint, test]`. Runs `uv build`, `uvx twine check --strict dist/*`, and a smoke install:
