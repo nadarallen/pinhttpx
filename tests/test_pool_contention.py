@@ -47,14 +47,13 @@ def _hanging_server() -> Iterator[int]:
             conn.close()
 
 
-@pytest.mark.slow
-@pytest.mark.xfail(
-    strict=False,
-    reason=(
-        "F1: async pool slots can stay stuck after contended deadlines; "
-        "fix needs ARCHITECTURE section 5 change pending owner approval"
-    ),
+# A request cancelled before it is sent leaves httpx's own body asyncgen
+# for the GC, which trio reports.
+@pytest.mark.filterwarnings(
+    r"ignore:Exception ignored (in|while finalizing generator).*ByteStream\.__aiter__"
+    r".*:pytest.PytestUnraisableExceptionWarning"
 )
+@pytest.mark.slow
 @pytest.mark.parametrize("backend", ["asyncio", "trio"])
 def test_pool_recovers_after_contended_deadlines(
     backend: str,
@@ -75,7 +74,7 @@ def test_pool_recovers_after_contended_deadlines(
 
         async def _run() -> httpx.Response:
             async with SafeAsyncClient(policy, limits=limits) as client:
-                for _ in range(3):
+                for _ in range(5):
                     async with anyio.create_task_group() as tg:
                         for _ in range(10):
                             tg.start_soon(_hit_hang, client)
