@@ -50,8 +50,9 @@ def _hanging_server() -> Iterator[int]:
 # A request cancelled before it is sent leaves httpx's own body asyncgen
 # for the GC, which trio reports.
 @pytest.mark.filterwarnings(
-    r"ignore:Exception ignored (in|while finalizing generator).*ByteStream\.__aiter__"
-    r".*:pytest.PytestUnraisableExceptionWarning"
+    # No literal colon in the pattern: pytest splits the filter on it.
+    r"ignore:Exception ignored (in|while finalizing generator)\W+async_generator object "
+    r"ByteStream\.__aiter__ .*:pytest.PytestUnraisableExceptionWarning"
 )
 @pytest.mark.slow
 @pytest.mark.parametrize("backend", ["asyncio", "trio"])

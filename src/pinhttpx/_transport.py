@@ -486,11 +486,15 @@ class SafeAsyncTransport(httpx.AsyncBaseTransport):
         try:
             with use_deadline(deadline), anyio.fail_after(deadline.remaining()) as scope:
                 if self._gate is not None:
-                    pool_timeout = core_req.extensions["timeout"].get("pool")
-                    with anyio.move_on_after(pool_timeout) as gate_scope:
-                        await self._gate.acquire()
+                    try:
+                        self._gate.acquire_nowait()
                         acquired = True
-                    if gate_scope.cancelled_caught and not acquired:
+                    except anyio.WouldBlock:
+                        pool_timeout = core_req.extensions.get("timeout", {}).get("pool")
+                        with anyio.move_on_after(pool_timeout):
+                            await self._gate.acquire()
+                            acquired = True
+                    if not acquired:
                         raise httpcore.PoolTimeout(
                             "Pool timeout while waiting for a connection slot"
                         )
