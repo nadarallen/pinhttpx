@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Planned for 0.1.0
+## [0.1.0] - 2026-12-24
+
+First release (alpha).
+
+### Added
 
 - `SafeAsyncTransport` gates requests with a semaphore sized to `max_connections`, so contended deadlines no longer leave async pool slots stuck (F1).
 - Minimum Python is 3.11; CI covers 3.11 to 3.15.
