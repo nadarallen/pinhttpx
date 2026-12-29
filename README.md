@@ -7,6 +7,10 @@
 > asyncio, and trio). The package is not yet published to PyPI, and APIs remain subject to change
 > before 1.0.
 
+![Demo output: eleven SSRF tricks are blocked, each with its reason, and an ordinary public page passes](docs/images/ssrf-demo.png)
+
+*Run it yourself from a clone: `uv run python -m examples.ssrf_demo`. Only the last line needs the internet.*
+
 ## The problem
 
 Applications that fetch user-supplied URLs (webhooks, link previews, OAuth/OpenID discovery, URL
@@ -23,6 +27,21 @@ public URL to an internal target.
 
 ## How pinhttpx works
 
+```mermaid
+flowchart TD
+    Call["client.get(url)"] --> Hop{"Scheme, port and<br/>host allowed?"}
+    Hop -->|no| Stop["SSRFError"]
+    Hop -->|yes| DNS["Look up the name once"]
+    DNS --> IP{"Every address<br/>public?"}
+    IP -->|no| Stop
+    IP -->|yes| Dial["Connect to exactly<br/>that address"]
+    Dial --> TLS["TLS and Host header<br/>use the original name"]
+    TLS --> Body{"Within size and<br/>time limits?"}
+    Body -->|no| Stop
+    Body -->|"redirect, if followed"| Hop
+    Body -->|yes| Done["Response"]
+```
+
 pinhttpx plugs into httpx via httpcore's public `NetworkBackend` and `httpx.BaseTransport` /
 `httpx.AsyncBaseTransport` APIs:
 
@@ -38,6 +57,17 @@ pinhttpx plugs into httpx via httpcore's public `NetworkBackend` and `httpx.Base
    `Content-Length` and streamed bytes, reject compressed responses by default (mitigating
    decompression bombs such as CVE-2026-142228), and bound the whole logical request (DNS, connect,
    TLS, headers, body, and redirects) under a single wall-clock `total_timeout`.
+
+| Part | What it does | Code |
+|---|---|---|
+| Clients | `SafeClient` and `SafeAsyncClient`, used like httpx's own | `_client.py` |
+| Policy | What is allowed: schemes, ports, hosts, networks, limits | `_policy.py`, `_hosts.py` |
+| Transport | Checks every request and redirect, size and encoding | `_transport.py` |
+| Network backend | Looks up, checks and connects in one step | `_backend.py`, `_resolve.py` |
+| Address table | Which addresses are not public, in every spelling | `_ip.py` |
+| Deadline | One time limit for the whole request | `_deadline.py` |
+
+All files are in `src/pinhttpx/`. More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Usage
 
