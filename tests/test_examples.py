@@ -11,7 +11,7 @@ from typing import Any
 import anyio
 import httpx
 import pytest
-from examples import fastapi_webhook, link_preview
+from examples import fastapi_webhook, link_preview, ssrf_demo
 
 from pinhttpx import (
     Policy,
@@ -176,6 +176,22 @@ def test_link_preview_enforces_one_mib_default_cap(monkeypatch: pytest.MonkeyPat
     with pytest.raises(ResponseTooLargeError) as exc_info:
         link_preview.fetch_title("http://preview.test/")
     assert exc_info.value.limit == 1024 * 1024
+
+
+def test_ssrf_demo_blocks_every_trick() -> None:
+    """Every case in the demo that the README shows is stopped, without using the network."""
+    results = list(ssrf_demo.run(public_page=False))
+    assert len(results) == len(ssrf_demo.BLOCKED_CASES) + 2
+    assert [url for _, url, blocked, _ in results if not blocked] == []
+    details = {label: text for label, _, _, text in results}
+    reasons = ("cloud metadata", "loopback", "private network", "loopback", "loopback", "loopback")
+    for (label, _), reason in zip(ssrf_demo.BLOCKED_CASES, reasons, strict=False):
+        assert reason in details[label]
+    assert "embeds 169.254.169.254" in details["Metadata address through NAT64"]
+    assert "BlockedPortError" in details["Port that is not 80 or 443"]
+    assert "BlockedSchemeError" in details["Scheme that is not http(s)"]
+    assert "192.168.1.10" in details["Name with one internal DNS answer"]
+    assert "cloud metadata" in details["Allowed site that redirects inside"]
 
 
 def test_readme_snippets_compile() -> None:
